@@ -634,6 +634,19 @@ function makeCastTex(cssW,cssH){
   Object.assign(out.style,{position:'absolute',left:(-pad)+'px',top:(-pad)+'px',width:(cssW+pad*2)+'px',height:(cssH+pad*2)+'px',pointerEvents:'none'});
   out.classList.add('inks-baked'); return out;
 }
+// v77: a dim, mirrored verso for single-page turns (cream paper + a hint of the front, no PNG encode)
+function paintVerso(el,w,h){
+  const dpr=window.devicePixelRatio||1, c=document.createElement('canvas');
+  c.width=Math.max(1,Math.round(w*dpr)); c.height=Math.max(1,Math.round(h*dpr));
+  const x=c.getContext('2d',{alpha:false}); x.fillStyle='#f3eee4'; x.fillRect(0,0,c.width,c.height);
+  if(el){ const src=rasterFace(el,w,h); x.save(); x.globalAlpha=.16; x.translate(c.width,0); x.scale(-1,1); x.drawImage(src,0,0,c.width,c.height); x.restore(); }
+  Object.assign(c.style,{position:'absolute',left:'0',top:'0',width:w+'px',height:h+'px'}); c.classList.add('inks-baked'); return c;
+}
+function versoFace(fromEl,r){
+  const d=document.createElement('div'); d.className='face back verso'; d.style.width=r.w+'px'; d.style.height=r.h+'px'; d._r=r;
+  d.append(paintVerso(fromEl,r.w,r.h));
+  const s=document.createElement('div'); s.className='shade'; d.appendChild(s); d._s=s; return d;
+}
 
 
 /* ---- v61 peel geometry (pure; shared by startCurl and the test harness) ----
@@ -831,26 +844,42 @@ function startFlip(vdir){
     const sgn=R.rtl?1:-1;
     const tV=fwd?cv:tv, sV=fwd?tv:cv, hT=fwd?ch:th, hS=fwd?th:ch;
     const u=vface(sV,hS,''); place(u,u._r); under=[u]; wrap.append(u);
-    front=vface(tV,hT,'front'); back=vface(tV,hT,'back'); back.style.visibility='hidden'; const rT=front._r; frontR=rT;
+    front=vface(tV,hT,'front'); const rT=front._r; frontR=rT;
+    back=versoFace(front,rT);   // dim mirrored paper verso; the next page sits underneath and is revealed as the sheet swings past
     flipper.style.transformOrigin=R.rtl?'100% 50%':'0 50%'; spine=R.rtl?rT.x+rT.w:rT.x;
     angle=fwd?(p=>sgn*180*p):(p=>sgn*180*(1-p));
     u._s.style.background=grad(R.rtl?270:90,.7,.06); front._s.style.background=grad(R.rtl?270:90,.04,.5); back._s.style.background=grad(R.rtl?90:270,.04,.35);
   }
   place(flipper,frontR); flipper.append(front,back); wrap.append(flipper);
   wrap.style.perspective=Math.round(Math.max(1600,W*2.4))+'px'; wrap.style.perspectiveOrigin=`${spine}px 50%`;
+  wrap.style.webkitTransformStyle='preserve-3d'; wrap.style.transformStyle='preserve-3d';
+  flipper.style.webkitTransformStyle='preserve-3d'; flipper.style.transformStyle='preserve-3d';
+  flipper.style.webkitBackfaceVisibility='visible'; flipper.style.backfaceVisibility='visible';
   const gl=document.createElement('div'); gl.className='shade'; gl.style.background='linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.28) 50%,rgba(255,255,255,0))'; front.appendChild(gl);
+  // v77: soft cast on the pages below — precomputed gradient, opacity only (no box-shadow, no live blur)
+  const fromRight=vdir<0;
+  const cast=document.createElement('div'); cast.className='flip-cast';
+  const fw=frontR.w, fh=frontR.h;
+  Object.assign(cast.style,{left:(fromRight?spine-fw:spine)+'px',top:frontR.y+'px',width:fw+'px',height:fh+'px',
+    background:fromRight?'linear-gradient(90deg,rgba(0,0,0,0),rgba(0,0,0,.38))':'linear-gradient(270deg,rgba(0,0,0,0),rgba(0,0,0,.38))'});
+  wrap.insertBefore(cast, flipper);
   stage.appendChild(wrap); R.viewEl.style.visibility='hidden';
   // finger tracking: keep the sheet's free edge under the finger (edge x = w*cos(angle))
-  const fw=frontR.w, k=single?1.15:1;
+  const k=single?1.15:1;
   const track=travel=>{ const e=clamp(travel*k/fw,0,2); return (single&&!fwd)? 1-Math.acos(clamp(e,-1,1))/Math.PI : Math.acos(clamp(1-e,-1,1))/Math.PI; };
   flip={vdir,fwd,t,wrap,p:-1,track,mode:fold?'fold':single?(R.half?'half':'single'):'spread',setP(p){ p=clamp(p,0,1); this.p=p; const a=angle(p), aa=Math.abs(a);
-    flipper.style.transform=`rotateY(${a.toFixed(2)}deg)`; const showFront=aa<90;
-    front.style.visibility=showFront?'visible':'hidden'; back.style.visibility=(single||showFront)?'hidden':'visible';
-    if(single) flipper.style.visibility=showFront?'visible':'hidden';   // no paper verso: past the spine, only the page underneath
+    // only transform + opacity. Visibility swaps at 90° so the incoming back is shown even if a parent
+    // overflow flattens preserve-3d (otherwise the mirrored back would paint on top of the front).
+    // The flipper itself stays visible — hiding it was what made the sheet vanish past the middle.
+    flipper.style.transform=`rotateY(${a.toFixed(2)}deg)`;
+    const showFront=aa<90;
+    front.style.visibility=showFront?'visible':'hidden';
+    back.style.visibility=showFront?'hidden':'visible';
     front._s.style.opacity=showFront?(aa/90)*.85:0; gl.style.opacity=showFront?Math.sin(aa/90*Math.PI)*.55:0;
     back._s.style.opacity=showFront?0:((180-aa)/90)*.8;
     under.forEach(u=>u._s.style.opacity=single?(1-aa/180)*.9:(1-p)*.9);
-    if(covered) covered._s.style.opacity=p>.5?Math.sin((p-.5)*2*Math.PI)*.5:0; }};
+    if(covered) covered._s.style.opacity=p>.5?Math.sin((p-.5)*2*Math.PI)*.5:0;
+    cast.style.opacity=String(Math.sin(Math.min(1,p)*Math.PI)*.7); }};
   flip.setP(0); return true;
 }
 let landing=null;   // overlay kept on screen until the settled view below it has painted

@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v77 — 2026-11-30
+
+- **A real page flip in two-page view.** In landscape 2-up, Swipe (the default) now turns the sheet over the spine like a book: the outgoing page lifts and rotates, its back — the incoming page that will land on the other side — shows as it passes the middle, and it settles on the other half. The new page sits underneath and is revealed as the sheet lifts. Subtle shading and a soft shadow on the pages below use precomputed gradients (opacity only, no live blur or box-shadow). Timing is still about 620ms, ease-in-out, and you can still drag the flip with your finger. Single-page turns get the same flip, with a dim, mirrored paper back. Width / Fit-width scrolling is unchanged. Paper curl is still the edge-peel style if you pick it in Settings. Home is unchanged.
+- New suite `test/e2e_v77.py`.
+
+
 ## cr-v76 — 2026-11-30
 
 - **Smoother page turns in two-page view.** Turning a page in landscape 2-up no longer lags mid-animation, in either Swipe or Paper curl, with Inks on or off. The previous and next spreads are drawn and decoded ahead of time (and Inks is baked on them when it's on), so the turn itself isn't spending time rendering the next pages. The animation only changes transform and opacity on composited layers — Paper curl keeps the same peel and shading, but it no longer encodes huge PNG textures in the middle of the turn, and the curl's blur is pre-drawn once. Non-urgent work (background page renders, scrub thumbnails, Inks anchor work) waits until the turn has finished. Timing and the look of single-page and Width views are unchanged. Home is unchanged.

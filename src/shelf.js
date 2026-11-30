@@ -597,7 +597,7 @@ async function openSettings(){
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sSingle" ${store.get('singleLandscape',false)?'checked':''}><span>Single page in landscape<small>Off shows two-page spreads when the iPad is sideways</small></span></label>
     <div class="sgrp" style="margin-top:8px"><b>Page turn style</b>
       <div class="segctl sturn" id="sTurn" role="radiogroup">${[['swipe','Swipe'],['curl','Paper curl']].map(([v,l])=>`<button type="button" role="radio" data-v="${v}" aria-checked="${store.get('pageTurn','swipe')===v}" class="${store.get('pageTurn','swipe')===v?'on':''}">${l}</button>`).join('')}</div>
-      <small>Swipe is the current turn. Paper curl bends the page from the edge like real comic paper.</small></div>
+      <small>Swipe turns the page over the spine like a real book, showing the back as it goes. Paper curl bends the page from the edge like real comic paper.</small></div>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sBag" ${store.get('bagOpen',true)?'checked':''}><span>Bag-and-board opening<small>When you open an issue, the cover slides out of a collector's bag. A tap skips it.</small></span></label>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sNight" ${store.get('nightShop',false)?'checked':''}><span>Night at the comic shop<small>Spinner rack in a dim shop under a warm lamp; it turns slowly when you leave it alone</small></span></label>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sRain" ${store.get('rainSound',false)?'checked':''}><span>Rain sound<small>Soft rain while you browse the Timeline</small></span></label>

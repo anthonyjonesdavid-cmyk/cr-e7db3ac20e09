@@ -175,12 +175,16 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .phn{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;font-size:44px;font-weight:700;color:#ffffff1f}
 .phn::after{content:"";position:absolute;left:50%;top:calc(50% + 44px);width:22px;height:22px;margin-left:-11px;border:2.5px solid #ffffff22;border-top-color:#fff;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-.flip{position:absolute;inset:0;z-index:6;pointer-events:none}
+.flip{position:absolute;inset:0;z-index:6;pointer-events:none;perspective-origin:50% 50%;-webkit-transform-style:preserve-3d;transform-style:preserve-3d}
 .face{position:absolute;overflow:hidden}
 .face .shade{position:absolute;inset:0;opacity:0;pointer-events:none;z-index:3}
-.flipper{position:absolute;will-change:transform;z-index:5;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+/* v77: the sheet is a 3D card — preserve-3d on the flipper, backface-visibility only on the faces.
+   Putting backface-visibility on the flipper itself hid the back page once the sheet passed 90°. */
+.flipper{position:absolute;will-change:transform;z-index:5;-webkit-transform-style:preserve-3d;transform-style:preserve-3d;-webkit-backface-visibility:visible;backface-visibility:visible}
 .flipper>.face{left:0;top:0;width:100%;height:100%;-webkit-backface-visibility:hidden;backface-visibility:hidden;box-shadow:none}
-.flipper>.face.back{transform:rotateY(180deg)}
+.flipper>.face.front{transform:rotateY(0deg) translateZ(0.5px)}
+.flipper>.face.back{transform:rotateY(180deg) translateZ(0.5px)}
+.flip-cast{position:absolute;pointer-events:none;z-index:4;opacity:0;will-change:opacity;background:linear-gradient(90deg,rgba(0,0,0,.0),rgba(0,0,0,.38))}
 .rbar{position:absolute;left:0;right:0;z-index:20;background:#000;transition:transform .2s ease,visibility .2s}
 .rbar.top{top:0;padding:var(--sat) max(6px,var(--sar)) 0 max(6px,var(--sal));border-bottom:.5px solid var(--sep)}
 .rbar.bot{bottom:0;padding:0 max(14px,var(--sar)) var(--sab) max(14px,var(--sal));border-top:.5px solid var(--sep)}
