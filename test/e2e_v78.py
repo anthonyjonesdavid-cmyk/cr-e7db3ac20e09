@@ -452,9 +452,10 @@ with sync_playwright() as p:
     ok('fallback switches the mode to Sharpen and records why',
        fb and fb.get('mode')=='sharpen' and fb.get('stored')=='sharpen' and fb.get('fallback') is True,
        fb)
-    # setting AI again should stay on Sharpen while fallback is latched
-    stay=pg.evaluate("""()=>{ window.__cr.upscale.set('ai'); return window.__cr.upscale.mode(); }""")
-    ok('after fallback, choosing AI stays on Sharpen', stay=='sharpen', stay)
+    # choosing AI again retries (the unavailable latch is not permanent)
+    stay=pg.evaluate("""()=>{ window.__cr.upscale.set('ai'); return {mode:window.__cr.upscale.mode(), fallback:window.__cr.upscale.fallback()}; }""")
+    ok('after fallback, choosing AI retries (mode is ai, latch cleared)',
+       stay and stay.get('mode')=='ai' and stay.get('fallback') is False, stay)
 
     # Settings row (if we can open the sheet) — optional extra assertion
     close_reader(pg)

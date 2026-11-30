@@ -15,27 +15,52 @@ self.onmessage=async ev=>{
   }
 };
 
+async function hasWebGPU(){
+  try{
+    if(!self.navigator||!self.navigator.gpu||typeof self.navigator.gpu.requestAdapter!=='function') return false;
+    const p=self.navigator.gpu.requestAdapter();
+    const ad=await Promise.race([p, new Promise(function(_,rej){ setTimeout(function(){ rej(new Error('adapter-timeout')); }, 2500); })]);
+    return !!ad;
+  }catch(e){ return false; }
+}
+function withTimeout(p, ms, label){
+  let t; return Promise.race([p, new Promise(function(_,rej){ t=setTimeout(function(){ rej(new Error((label||'op')+' timed out')); }, ms); })]).finally(function(){ clearTimeout(t); });
+}
+async function probe(ort, sess){
+  const n=16, data=new Float32Array(3*n*n);
+  const tensor=new ort.Tensor('float32', data, [1,3,n,n]);
+  const feeds={}; feeds[sess.inputNames[0]]=tensor;
+  await sess.run(feeds);
+}
 async function init(m){
   if(session){ self.postMessage({cmd:'ready', backend}); return; }
-  importScripts(m.ortUrl);
+  try{ importScripts(m.ortUrl); }
+  catch(e){ throw new Error('download failed: '+(e&&e.message||e)); }
   const ort=self.ort;
-  if(!ort) throw new Error('onnxruntime-web failed to load');
+  if(!ort) throw new Error('download failed: onnxruntime-web failed to load');
   ort.env.wasm.wasmPaths=m.wasmPaths;
   ort.env.wasm.numThreads=1;           // GitHub Pages has no COOP/COEP; SAB threads would fail
   ort.env.wasm.simd=true;
   ort.env.wasm.proxy=false;
+  // Always include wasm (single-thread). WebGPU only if an adapter actually appears, and
+  // never wait more than a few seconds on it — Safari can expose navigator.gpu in
+  // standalone PWAs and then hang or reject on create.
   const tryEPs=[];
-  if(m.preferWebGPU!==false && self.navigator&&self.navigator.gpu) tryEPs.push('webgpu');
+  if(m.preferWebGPU!==false && await hasWebGPU()) tryEPs.push('webgpu');
   tryEPs.push('wasm');
   let last=null;
   for(const ep of tryEPs){
     try{
-      session=await ort.InferenceSession.create(m.modelUrl,{executionProviders:[ep], graphOptimizationLevel:'all'});
-      backend=ep;
+      const opts={executionProviders:[ep], graphOptimizationLevel:'all'};
+      const sess=await withTimeout(ort.InferenceSession.create(m.modelUrl, opts), ep==='webgpu'?8000:90000, ep+' init');
+      await withTimeout(probe(ort, sess), 15000, 'probe');
+      session=sess; backend=ep;
       self.postMessage({cmd:'ready', backend, inputs:session.inputNames, outputs:session.outputNames});
       return;
     }catch(e){ last=e; session=null; }
   }
+  const why=String(last&&last.message||last||'ORT init failed');
+  if(/fetch|network|404|not found|failed to load|download|Load failed|wasm/i.test(why)) throw new Error('download failed: '+why);
   throw last||new Error('ORT init failed');
 }
 

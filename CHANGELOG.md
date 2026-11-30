@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v80 — 2026-11-30
+
+- **AI upscale works on iPad.** On a recent iPad (including the 13-inch iPad Air in the Home Screen app) choosing AI upscale no longer shows “isn’t available on this device” and then sticks on Sharpen. The earlier build treated a large retina page, a slow first run, or a stuck WebGPU check as “this device can’t run it.” The app now does a real start-up probe (load the model, run one tiny tile), always falls back to single-thread wasm when WebGPU is missing or hangs — Safari often has `navigator.gpu` in standalone and then fails — and never latches “unavailable.” A failed download or start shows a short reason under the control, for example “Download failed, tap to retry.” Tapping AI again, or reopening the app, always retries. Home is unchanged.
+- New suite `test/e2e_v80.py`.
+
+
 ## cr-v79 — 2026-11-30
 
 - **The page sharpness control now slides like an iOS segmented control.** In the reader ••• menu and in Settings → Page sharpness, a highlighted pill follows your finger as you drag across Off / Sharpen / AI (transform only, on animation frames), then snaps to the nearest option with a short spring. Tapping an option slides the pill there too. The hit area is 44 px tall, with `touch-action: none`, so the menu, a page swipe, or Settings scroll can't steal the gesture or close the menu mid-drag. The mode is not applied while you're dragging — it commits on release, and any heavy work (loading the AI model, re-baking pages) waits until the snap has finished, so the slide doesn't hitch. Same control in both places. Home is unchanged.

@@ -1,6 +1,7 @@
 /* ================= page sharpness: Off / Sharpen / AI upscale (cr-v78) ================= */
 const Upscale=(()=>{
   const KEY='upscale';
+  const FAIL_KEYS=['upscaleUnavailable','upscaleFail','upscaleError'];
   const MODES=['off','sharpen','ai'];
   const IDB_NAME='cr-upscale', IDB_VER=1, IDB_CAP=80*1024*1024;
   const MEM_MAX=8, MEM_PX=IS_IOS?16e6:24e6;
@@ -11,7 +12,9 @@ const Upscale=(()=>{
 
   let mode=store.get(KEY,'off');
   if(!MODES.includes(mode)) mode='off';
-  let fallback=false, worker=null, readyP=null, seq=0, running=false;
+  try{ FAIL_KEYS.forEach(k=>{ if(store.get(k,null)!=null) store.set(k,null); }); }catch(e){}
+  let fallback=false, worker=null, readyP=null, seq=0, running=false, initFailed=false;
+  let userMsg='';
   const q=[];                       // pending {ent,opts,prio}
   const inflight=new Map();         // id -> job
   const mem=new Map();              // key -> {canvas,px,t}
@@ -261,11 +264,31 @@ const Upscale=(()=>{
     ASSET_URLS.forEach(u=>fetch(u).catch(()=>{}));
   }
 
+  function friendlyWhy(why){
+    const s=String(why||'');
+    if(/download failed|failed to fetch|network|404|not found|Load failed|timed out|ORT init timed out/i.test(s)) return 'Download failed, tap to retry';
+    if(/memory|oom|out of memory/i.test(s)) return 'The upscaler ran out of memory, tap to retry';
+    return 'Couldn’t start the upscaler, tap to retry';
+  }
+  function setNote(msg){
+    userMsg=msg||'';
+    document.querySelectorAll('.up-note').forEach(el=>{
+      if(userMsg){ el.hidden=false; el.textContent=userMsg; el.setAttribute('aria-live','polite'); }
+      else { el.hidden=true; el.textContent=''; }
+    });
+  }
+  function resetWorker(){
+    try{ if(worker) worker.terminate(); }catch(e){}
+    worker=null; readyP=null; initFailed=false;
+  }
   function giveUp(why){
-    if(fallback) return;
-    fallback=true; times.lastWhy=String(why||'fallback');
-    if(mode==='ai'){ mode='sharpen'; store.set(KEY,'sharpen'); syncUI(); }
-    try{ toast('AI upscale isn’t available on this device, using Sharpen.'); }catch(e){}
+    // Temporary — a mode toggle or a fresh launch always retries. Never write a permanent flag.
+    fallback=true; initFailed=true; times.lastWhy=String(why||'fallback');
+    const msg=friendlyWhy(why);
+    if(mode==='ai'){ mode='sharpen'; store.set(KEY,'sharpen'); }
+    setNote(msg);
+    syncUI();
+    try{ toast(msg); }catch(e){}
     bumpWork(-workCount);
     try{ if(R.comic&&R.doc){ if(Fit.on) Fit.fillVisible(); else renderView(); } }catch(e){}
   }
@@ -273,15 +296,17 @@ const Upscale=(()=>{
   function startWorker(){
     if(readyP) return readyP;
     ensureAssets();
+    setNote(userMsg); // keep any previous note until ready
     readyP=new Promise((res,rej)=>{
       try{
         const wurl=new URL('upscale-worker.js', location.href).href;
         worker=new Worker(wurl);
       }catch(e){ rej(e); return; }
-      const t=setTimeout(()=>{ rej(new Error('ORT init timed out')); }, 45000);
+      // First-time 21 MB wasm + model download can be slow; don't abort a good iPad mid-download.
+      const t=setTimeout(()=>{ rej(new Error('download failed: ORT init timed out')); }, 120000);
       worker.onmessage=ev=>{
         const m=ev.data||{};
-        if(m.cmd==='ready'){ clearTimeout(t); times.backend=m.backend||'wasm'; res(worker); pumpQ(); return; }
+        if(m.cmd==='ready'){ clearTimeout(t); times.backend=m.backend||'wasm'; initFailed=false; setNote(''); res(worker); pumpQ(); return; }
         if(m.cmd==='progress'){ /* reserved */ return; }
         if(m.cmd==='done'||m.cmd==='error'){
           const job=inflight.get(m.id); if(!job) return; inflight.delete(m.id);
@@ -299,28 +324,37 @@ const Upscale=(()=>{
         modelUrl:new URL('vendor/upscale/realesr-animevideov3.onnx', base).href,
         preferWebGPU:true
       });
-    }).catch(e=>{ readyP=null; throw e; });
+    }).catch(e=>{ readyP=null; try{ if(worker) worker.terminate(); }catch(x){} worker=null; throw e; });
     return readyP;
   }
 
-  function outScaleFor(w,h){
-    const px=w*h; if(px<=0) return 2;
-    const cap=OUT_MAX; const s=Math.min(2, Math.sqrt(cap/px));
-    return s<1.15?1:s; // if we can't even do ~1.15x, skip AI later
+  function prepAiSource(src){
+    // Always run at 2x of a source that fits the output cap. A 13" retina page can
+    // be ~6–7 MP; shrinking the input a little is better than declaring the device unfit.
+    const cap=OUT_MAX, maxSrc=Math.max(1e6, cap/4);
+    const px=src.width*src.height;
+    if(px<=maxSrc) return src;
+    const s=Math.sqrt(maxSrc/px);
+    const c=document.createElement('canvas');
+    c.width=Math.max(1,Math.round(src.width*s));
+    c.height=Math.max(1,Math.round(src.height*s));
+    const x=c.getContext('2d',{alpha:false});
+    x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
+    x.drawImage(src,0,0,c.width,c.height);
+    return c;
   }
 
   function sendUpscale(canvas){
     return startWorker().then(()=>new Promise((res,rej)=>{
-      const w=canvas.width, h=canvas.height;
-      const scale=outScaleFor(w,h);
-      if(scale<1.15){ rej(new Error('page too large for AI')); return; }
+      const src=prepAiSource(canvas);
+      const w=src.width, h=src.height;
       let img;
-      try{ img=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
+      try{ img=src.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
       catch(e){ rej(e); return; }
       const id=++seq;
       inflight.set(id,{resolve:res,reject:rej});
       running=true; bumpWork(1);
-      worker.postMessage({cmd:'upscale', id, width:w, height:h, rgba:img.data.buffer, tile:TILE, overlap:OVERLAP, outScale:scale}, [img.data.buffer]);
+      worker.postMessage({cmd:'upscale', id, width:w, height:h, rgba:img.data.buffer, tile:TILE, overlap:OVERLAP, outScale:2}, [img.data.buffer]);
     }));
   }
 
@@ -349,16 +383,15 @@ const Upscale=(()=>{
     let msg;
     try{ msg=await sendUpscale(ent.canvas); }
     catch(e){
-      const ms=performance.now()-t0;
-      if(/too large|memory|oom|out of memory|WebAssembly|wasm|GPU|failed/i.test(String(e&&e.message||e)) || ms>AI_BUDGET_MS){
-        giveUp(e&&e.message||e); return null;
-      }
-      throw e;
+      const why=String(e&&e.message||e);
+      times.lastWhy=why;
+      // A single page failing (OOM, a dropped tile) is not "this device can't run AI".
+      if(!times.backend) giveUp(why);
+      return null;
     }
     const ms=performance.now()-t0;
     times.aiMs=Math.round(ms*10)/10; times.backend=msg.backend||times.backend;
     noteHeap();
-    if(ms>AI_BUDGET_MS){ giveUp('slow '+Math.round(ms)+'ms'); return null; }
     return applyResult(ent, msg, k);
   }
 
@@ -388,17 +421,22 @@ const Upscale=(()=>{
     startWorker().then(()=>runEnt(job.ent, job.opts)).then(c=>{
       if(c&&job.opts.onReady) try{ job.opts.onReady(job.ent); }catch(e){}
     }).catch(e=>{
-      giveUp(e&&e.message||e);
+      if(!times.backend) giveUp(e&&e.message||e);
+      else { times.lastWhy=String(e&&e.message||e); pumpQ(); }
     });
   }
 
   function set(next, meta){
     next=String(next||'off');
     if(!MODES.includes(next)) next='off';
-    if(next==='ai'&&fallback) next='sharpen';
+    if(next==='ai'&&fallback){
+      // A toggle (or a fresh launch) always retries — never permanently latch "unavailable".
+      fallback=false; initFailed=false; setNote('');
+      if(!times.backend) resetWorker();
+    }
     const prev=mode; mode=next; store.set(KEY, next);
     syncUI();
-    if(next==='ai') ensureAssets();
+    if(next==='ai'){ ensureAssets(); startWorker().catch(e=>giveUp(e&&e.message||e)); }
     if(prev!==next){
       try{
         if(typeof dropInksCache==='function') dropInksCache();
@@ -486,7 +524,8 @@ const Upscale=(()=>{
     const lab=o.label===false?'':`<div class="up-lab">Page sharpness</div>`;
     const id=o.id?` id="${o.id}"`:'';
     const btns=SEG_MODES.map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}" aria-label="${v==='ai'?'AI upscale':l}">${l}</button>`).join('');
-    return `${lab}<div class="upseg"${id} role="radiogroup" aria-label="Page sharpness" data-mode="${m}"><span class="upseg-pill" aria-hidden="true"></span>${btns}</div>`;
+    const note=userMsg?`<button type="button" class="up-note" data-up-retry="1">${userMsg.replace(/</g,'&lt;')}</button>`:`<button type="button" class="up-note" data-up-retry="1" hidden></button>`;
+    return `${lab}<div class="upseg"${id} role="radiogroup" aria-label="Page sharpness" data-mode="${m}"><span class="upseg-pill" aria-hidden="true"></span>${btns}</div>${note}`;
   }
 
   function slotW(root){
@@ -632,6 +671,17 @@ const Upscale=(()=>{
     // don't let a click after a drag fall through to menu / Settings handlers
     root.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); });
     requestAnimationFrame(()=>layoutSeg(root));
+    const host=root.parentNode;
+    if(host&&!host._upNoteBound){
+      host._upNoteBound=true;
+      host.addEventListener('click',e=>{
+        const n=e.target.closest('[data-up-retry]');
+        if(!n||n.hidden) return;
+        e.preventDefault(); e.stopPropagation();
+        set('ai');
+      });
+    }
+    setNote(userMsg);
     return root;
   }
 
@@ -655,5 +705,5 @@ const Upscale=(()=>{
     });
   }
 
-  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, retry:()=>set('ai'), processCanvas, times, userMsg:()=>userMsg, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
 })();

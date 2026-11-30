@@ -795,5 +795,8 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 .upseg button.on,.upseg button[aria-checked="true"]{background:transparent;color:#fff}
 .menu .upseg button{display:flex;align-items:center;justify-content:center;width:auto;height:44px;padding:0 4px;border-bottom:0;text-align:center;justify-content:center}
 .menu .upseg button:last-child{border-bottom:0}
+.up-note{display:block;width:100%;margin:6px 0 0;padding:0;border:0;background:transparent;color:#b4b4b8;font-size:12px;font-weight:500;line-height:1.35;text-align:left;cursor:pointer}
+.up-note[hidden]{display:none!important}
+
 .pg>canvas.up-in{opacity:0;transition:opacity .28s ease;pointer-events:none;z-index:2}
 .pg>canvas.up-in.on{opacity:1}
