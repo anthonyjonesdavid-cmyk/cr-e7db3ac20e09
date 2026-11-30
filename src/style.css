@@ -794,6 +794,14 @@ html.splash-on.splash-land #contRow .rc.spfade{opacity:0;transition:opacity .5s 
 .updot[hidden]{display:none!important}
 .updot.on{animation:uppulse 1.1s ease-in-out infinite}
 @keyframes uppulse{50%{opacity:.25}}
+.upprog{position:absolute;top:calc(var(--sat,0px) + 8px);left:50%;transform:translateX(-50%);z-index:26;display:flex;align-items:center;gap:6px;padding:4px 8px 4px 5px;border-radius:16px;background:rgba(0,0,0,.72);color:#fff;font-size:11px;font-weight:700;letter-spacing:.02em;pointer-events:none;line-height:1}
+.upprog[hidden]{display:none!important}
+.upprog svg{width:16px;height:16px;display:block;transform:rotate(-90deg)}
+.upprog-bg{fill:none;stroke:rgba(255,255,255,.22);stroke-width:2.4}
+.upprog-fg{fill:none;stroke:#8ec8ff;stroke-width:2.4;stroke-linecap:round;stroke-dasharray:56.55;stroke-dashoffset:56.55}
+.upprog.sharp .upprog-fg{stroke:#9ee7a8;stroke-dashoffset:0}
+.upprog.sharp svg{display:none}
+.upprog-txt{font-variant-numeric:tabular-nums;color:#e8e8ed}
 .menu-row{padding:8px 12px 10px;border-top:.5px solid #3a3a3c}
 .menu-row .up-lab{font-size:12px;font-weight:600;color:#aaa;margin:2px 4px 6px}
 .menu:has(.upseg){min-width:268px}

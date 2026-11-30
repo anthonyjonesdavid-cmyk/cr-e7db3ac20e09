@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v82 — 2026-11-30
+
+- **Faster AI upscale.** The upscaler no longer always runs a full 2× on the whole page (on a 13-inch iPad that could be a hundred tiles and a minute of work). It now only runs when the source is softer than the pixels on screen — pages that are already sharp show a brief “Already sharp” and skip. When it does run, it feeds a downscaled input so the 4× model’s output matches the screen, streams tiles in reading order (visible area first, including in Width), and blends each tile in as it finishes so you see an improvement within a second or two. Neighbors are prefetched only after the page you’re looking at is done. A small percent ring appears near the top bar while a page is processing and hides itself when it’s done. WebGPU is still used when the v80 probe says it’s safe, with wasm SIMD and a single reused session as the fallback. Failures still show a specific “tap to retry” reason, never latch, and Sharpen stays on screen meanwhile. Turns stay smooth. New suite `test/e2e_v82.py`.
+
+
 ## cr-v81 — 2026-11-30
 
 - **Covers land on the shelf.** When the opening grid flies out, in-progress Continue Reading covers now glide from their grid cell into their exact Continue Reading slot (about half a second, slightly staggered). Other covers fly outward as before. Those in-progress issues are always included in the opening grid — they used to be left out when the saved snapshot was already full — and identical neighbors are still avoided. Off-screen slots in the row fade in. If nothing is in progress, or if Reduce Motion is on, the intro behaves as it did. Home’s layout is unchanged.

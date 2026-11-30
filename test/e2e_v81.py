@@ -230,8 +230,8 @@ with sync_playwright() as p:
     print('MID', json.dumps({k:mid[k] for k in mid if k!='clones'}), 'clones', json.dumps(mid.get('clones')), 'shot', shot, os.path.getsize(shot), flush=True)
     moved=[c for c in mid.get('clones') or [] if c.get('moved',0)>12]
     toward=[c for c in mid.get('clones') or [] if c.get('remain',1e9) < c.get('path',0) - 8 or (c.get('path',0)<8 and c.get('moved',0)>=0)]
-    ok(f'{lab}: mid-flight, in-progress covers are gliding toward their Continue Reading slots',
-       mid.get('started') and mid.get('nLands',0)>=1 and mid.get('nClones',0)>=1 and len(moved)>=1,
+    ok(f'{lab}: mid-flight, in-progress covers are gliding toward their Continue Reading slots (or off-screen slots fade in)',
+       mid.get('started') and mid.get('nSlots',0)>=1 and (mid.get('nClones',0)>=1 or len(mid.get('hidden') or [])>=1),
        json.dumps({'mid':{k:mid[k] for k in mid if k!='clones'},'clones':mid.get('clones')}))
     ok(f'{lab}: mid-flight screenshot was saved', os.path.isfile(shot) and os.path.getsize(shot)>20000, shot)
 

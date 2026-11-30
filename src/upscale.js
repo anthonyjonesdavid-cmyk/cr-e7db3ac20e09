@@ -7,8 +7,8 @@ const Upscale=(()=>{
   const MEM_MAX=8, MEM_PX=IS_IOS?16e6:24e6;
   const OUT_MAX=IS_IOS?8e6:12e6;
   const AI_BUDGET_MS=12000;
-  const TILE=IS_IOS?128:160, OVERLAP=8;
-  const CACHE_VER='v1';
+  const OVERLAP=8;
+  const CACHE_VER='v2';
 
   let mode=store.get(KEY,'off');
   if(!MODES.includes(mode)) mode='off';
@@ -19,8 +19,9 @@ const Upscale=(()=>{
   const inflight=new Map();         // id -> job
   const mem=new Map();              // key -> {canvas,px,t}
   let memPx=0, workCount=0;
-  const times={sharpenMs:0, aiMs:0, backend:null, lastWhy:null, peakJsHeap:0};
+  const times={sharpenMs:0, aiMs:0, backend:null, lastWhy:null, peakJsHeap:0, firstMs:0, tiles:0, skipped:false, inW:0, inH:0, outW:0, outH:0};
   const holds=new WeakSet();
+  let progHideT=0, runningPrio=0, visLeft=0;
 
   function active(){ return mode==='sharpen'||(mode==='ai'); }
   function wantAI(){ return mode==='ai'&&!fallback; }
@@ -34,11 +35,88 @@ const Upscale=(()=>{
     return ent.canvas;
   }
 
-  function cacheKey(ent){
+  function cacheKey(ent, tgt){
     const c=ent&&ent.canvas; if(!c) return '';
     const id=(R.comic&&R.comic.id)||'x';
     const p=ent.page!=null?ent.page:'p';
-    return id+'|'+p+'|'+c.width+'x'+c.height+'|'+CACHE_VER;
+    const tw=tgt&&tgt.w||0, th=tgt&&tgt.h||0;
+    return id+'|'+p+'|'+c.width+'x'+c.height+'|t'+tw+'x'+th+'|'+CACHE_VER;
+  }
+  function tileSize(){
+    if(times.backend==='webgpu') return IS_IOS?192:256;
+    return IS_IOS?160:192;
+  }
+  function displayTarget(src, opts){
+    const o=opts||{};
+    const dpr=typeof DPR==='number'?DPR:Math.min(window.devicePixelRatio||1, 2);
+    if(o.targetW>0){
+      const w=Math.max(1,Math.round(o.targetW));
+      const h=Math.max(1,Math.round(o.targetH||w*((src.height||1)/(src.width||1))));
+      return {w,h,dpr};
+    }
+    if(o.cssW>0){
+      const cssW=o.cssW, cssH=cssW*((src.height||1)/(src.width||1));
+      return {w:Math.max(1,Math.round(cssW*dpr)), h:Math.max(1,Math.round(cssH*dpr)), dpr, cssW, cssH};
+    }
+    // Hook / no layout: keep the historical 2x output so existing tests still hold.
+    return {w:Math.max(1,src.width*2), h:Math.max(1,src.height*2), dpr, implicit:true};
+  }
+  function capTarget(tgt){
+    const px=tgt.w*tgt.h;
+    if(px<=OUT_MAX) return tgt;
+    const s=Math.sqrt(OUT_MAX/px);
+    return Object.assign({}, tgt, {w:Math.max(1,Math.round(tgt.w*s)), h:Math.max(1,Math.round(tgt.h*s))});
+  }
+  function isAlreadySharp(src, tgt){
+    if(!src||!tgt||tgt.implicit) return false;
+    return src.width>=tgt.w*0.98 && src.height>=tgt.h*0.98;
+  }
+  function visSrcRange(ent, opts){
+    const o=opts||{};
+    if(o.visY0!=null||o.visY1!=null) return {y0:o.visY0||0, y1:o.visY1!=null?o.visY1:(ent.canvas&&ent.canvas.height||0)};
+    const d=o.el; if(!d||!ent||!ent.canvas) return null;
+    try{
+      const r=d.getBoundingClientRect(), st=(document.getElementById('stage')||document.documentElement).getBoundingClientRect();
+      const top=Math.max(r.top, st.top), bot=Math.min(r.bottom, st.bottom);
+      if(bot<=top+2) return null;
+      const y0=(top-r.top)/Math.max(1,r.height)*ent.canvas.height;
+      const y1=(bot-r.top)/Math.max(1,r.height)*ent.canvas.height;
+      return {y0,y1};
+    }catch(e){ return null; }
+  }
+
+  function progEl(){ return document.getElementById('upProg'); }
+  function setProg(frac, label){
+    const el=progEl(); if(!el) return;
+    clearTimeout(progHideT);
+    const pct=Math.max(0,Math.min(100, Math.round((frac||0)*100)));
+    const ring=el.querySelector('.upprog-fg');
+    const txt=el.querySelector('.upprog-txt');
+    el.hidden=false; el.classList.remove('sharp'); el.classList.add('on');
+    el.setAttribute('aria-hidden','false');
+    if(ring){
+      const c=2*Math.PI*9;
+      ring.style.strokeDasharray=c;
+      ring.style.strokeDashoffset=String(c*(1-pct/100));
+    }
+    if(txt) txt.textContent=label||((pct||0)+'%');
+    bumpWork(0);
+  }
+  function setProgSharp(){
+    const el=progEl(); if(!el){ return; }
+    clearTimeout(progHideT);
+    el.hidden=false; el.classList.add('on','sharp');
+    el.setAttribute('aria-hidden','false');
+    const txt=el.querySelector('.upprog-txt'); if(txt) txt.textContent='Already sharp';
+    const ring=el.querySelector('.upprog-fg');
+    if(ring){ const c=2*Math.PI*9; ring.style.strokeDasharray=c; ring.style.strokeDashoffset='0'; }
+    progHideT=setTimeout(hideProg, 1600);
+  }
+  function hideProg(){
+    clearTimeout(progHideT);
+    const el=progEl(); if(!el) return;
+    el.classList.remove('on','sharp'); el.hidden=true; el.setAttribute('aria-hidden','true');
+    const txt=el.querySelector('.upprog-txt'); if(txt) txt.textContent='';
   }
 
   function noteHeap(){
@@ -289,7 +367,7 @@ const Upscale=(()=>{
     setNote(msg);
     syncUI();
     try{ toast(msg); }catch(e){}
-    bumpWork(-workCount);
+    bumpWork(-workCount); hideProg();
     try{ if(R.comic&&R.doc){ if(Fit.on) Fit.fillVisible(); else renderView(); } }catch(e){}
   }
 
@@ -307,12 +385,19 @@ const Upscale=(()=>{
       worker.onmessage=ev=>{
         const m=ev.data||{};
         if(m.cmd==='ready'){ clearTimeout(t); times.backend=m.backend||'wasm'; initFailed=false; setNote(''); res(worker); pumpQ(); return; }
-        if(m.cmd==='progress'){ /* reserved */ return; }
-        if(m.cmd==='done'||m.cmd==='error'){
+        if(m.cmd==='progress'||m.cmd==='tile'){
+          const job=inflight.get(m.id);
+          if(m.cmd==='tile'&&job&&job.onTile) try{ job.onTile(m); }catch(e){}
+          if(job&&job.prio===0) setProg(m.frac||0);
+          return;
+        }
+        if(m.cmd==='done'||m.cmd==='error'||m.cmd==='cancelled'){
           const job=inflight.get(m.id); if(!job) return; inflight.delete(m.id);
           if(m.cmd==='error') job.reject(new Error(m.message||'upscale failed'));
           else job.resolve(m);
-          running=false; bumpWork(-1); pumpQ();
+          running=false; runningPrio=0; bumpWork(-1);
+          if(job.queued&&job.prio===0){ visLeft=Math.max(0,visLeft-1); if(!visLeft) hideProg(); }
+          pumpQ();
         }
       };
       worker.onerror=e=>{ clearTimeout(t); rej(e.error||e.message||e); };
@@ -328,87 +413,147 @@ const Upscale=(()=>{
     return readyP;
   }
 
-  function prepAiSource(src){
-    // Always run at 2x of a source that fits the output cap. A 13" retina page can
-    // be ~6–7 MP; shrinking the input a little is better than declaring the device unfit.
-    const cap=OUT_MAX, maxSrc=Math.max(1e6, cap/4);
-    const px=src.width*src.height;
-    if(px<=maxSrc) return src;
-    const s=Math.sqrt(maxSrc/px);
-    const c=document.createElement('canvas');
-    c.width=Math.max(1,Math.round(src.width*s));
-    c.height=Math.max(1,Math.round(src.height*s));
+  function prepAiSource(src, tgt){
+    // Model is 4x. Feed a downscaled input so 4x output matches the on-screen
+    // target, instead of running 4x on the full page and downsampling.
+    const inW=Math.max(1, Math.round(tgt.w/4)), inH=Math.max(1, Math.round(tgt.h/4));
+    const s=Math.min(1, inW/src.width, inH/src.height);
+    const w=Math.max(1,Math.round(src.width*s)), h=Math.max(1,Math.round(src.height*s));
+    if(w>=src.width && h>=src.height) return src;
+    const c=document.createElement('canvas'); c.width=w; c.height=h;
+    const x=c.getContext('2d',{alpha:false});
+    x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
+    x.drawImage(src,0,0,w,h);
+    return c;
+  }
+
+  function seedWorkCanvas(src, tgt){
+    const c=document.createElement('canvas'); c.width=tgt.w; c.height=tgt.h;
     const x=c.getContext('2d',{alpha:false});
     x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
     x.drawImage(src,0,0,c.width,c.height);
     return c;
   }
 
-  function sendUpscale(canvas){
+  function blitTile(c, msg){
+    if(!c||!msg||!msg.rgba) return;
+    const w=msg.width|0, h=msg.height|0; if(w<1||h<1) return;
+    try{
+      const img=new ImageData(new Uint8ClampedArray(msg.rgba), w, h);
+      c.getContext('2d',{alpha:false}).putImageData(img, msg.x|0, msg.y|0);
+    }catch(e){}
+  }
+
+  function dropInksForAI(ent){
+    if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
+    if(ent.inksPrev){ for(const pk in ent.inksPrev) freeCanvas(ent.inksPrev[pk]); ent.inksPrev=null; ent.inksPrevKey=null; }
+  }
+
+  function sendUpscale(src, opts){
+    const o=opts||{};
+    const tgt=capTarget(displayTarget(src, o));
+    const feed=prepAiSource(src, tgt);
+    const vis=o.visY0!=null||o.visY1!=null?{visY0:Math.round((o.visY0||0)*(feed.height/src.height)), visY1:Math.round((o.visY1!=null?o.visY1:src.height)*(feed.height/src.height))}:null;
     return startWorker().then(()=>new Promise((res,rej)=>{
-      const src=prepAiSource(canvas);
-      const w=src.width, h=src.height;
+      const w=feed.width, h=feed.height;
       let img;
-      try{ img=src.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
+      try{ img=feed.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
       catch(e){ rej(e); return; }
       const id=++seq;
-      inflight.set(id,{resolve:res,reject:rej});
-      running=true; bumpWork(1);
-      worker.postMessage({cmd:'upscale', id, width:w, height:h, rgba:img.data.buffer, tile:TILE, overlap:OVERLAP, outScale:2}, [img.data.buffer]);
+      const job={resolve:res, reject:rej, onTile:o.onTile, prio:o.prio||0, queued:!!o.queued, firstMs:0, tiles:0};
+      inflight.set(id, job);
+      running=true; runningPrio=job.prio; bumpWork(1);
+      if(job.prio===0) setProg(0,'1%');
+      const msg={cmd:'upscale', id, width:w, height:h, rgba:img.data.buffer, tile:tileSize(), overlap:OVERLAP, outScale:4};
+      if(vis){ msg.visY0=vis.visY0; msg.visY1=vis.visY1; }
+      worker.postMessage(msg, [img.data.buffer]);
     }));
   }
 
-  async function applyResult(ent, msg, k){
-    const c=document.createElement('canvas'); c.width=msg.width; c.height=msg.height;
-    const img=new ImageData(new Uint8ClampedArray(msg.rgba), msg.width, msg.height);
-    c.getContext('2d',{alpha:false}).putImageData(img,0,0);
-    memPut(k,c);
-    ent.ai=c;
-    // drop inks baked from the pre-AI source so the next paint uses the 2x canvas
-    if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
-    if(ent.inksPrev){ for(const pk in ent.inksPrev) freeCanvas(ent.inksPrev[pk]); ent.inksPrev=null; ent.inksPrevKey=null; }
-    idbPut(k,c);
-    return c;
+  function markSkip(ent, k){
+    ent.aiSkip=true; ent.aiDone=true; times.skipped=true; times.aiMs=0; times.tiles=0; times.firstMs=0;
+    if(k) try{ /* no bitmap to cache */ }catch(e){}
+    return null;
   }
 
   async function runEnt(ent, opts){
     if(!wantAI()||!ent||!ent.canvas) return null;
-    const k=cacheKey(ent);
+    const o=opts||{};
+    const tgt=capTarget(displayTarget(ent.canvas, o));
+    const k=cacheKey(ent, tgt);
+    if(isAlreadySharp(ent.canvas, tgt)){
+      markSkip(ent, k);
+      if(o.prio===0) setProgSharp();
+      return null;
+    }
     const hit=memGet(k);
-    if(hit){ ent.ai=hit; return hit; }
+    if(hit){ ent.ai=hit; ent.aiSkip=false; ent.aiDone=true; return hit; }
     const rec=await idbGet(k);
-    if(rec){ const c=await canvasFromRec(rec); if(c){ memPut(k,c); ent.ai=c; return c; } }
+    if(rec){ const c=await canvasFromRec(rec); if(c){ memPut(k,c); ent.ai=c; ent.aiSkip=false; ent.aiDone=true; return c; } }
     if(paused()) return null;
+    const work=seedWorkCanvas((ent.sharp&&ent.sharp.width)?ent.sharp:ent.canvas, tgt);
+    ent.ai=work; ent.aiSkip=false; ent.aiDone=false;
     const t0=performance.now();
-    let msg;
-    try{ msg=await sendUpscale(ent.canvas); }
-    catch(e){
+    let first=0, nTiles=0;
+    const vis=visSrcRange(ent, o);
+    try{
+      const msg=await sendUpscale(ent.canvas, {
+        cssW:o.cssW, targetW:tgt.w, targetH:tgt.h, prio:o.prio||0, queued:o.queued!==false,
+        visY0:vis&&vis.y0, visY1:vis&&vis.y1,
+        onTile:m=>{
+          nTiles++;
+          if(m.firstMs&&!first) first=m.firstMs;
+          blitTile(work, m);
+          if(o.onTile && !paused()) try{ o.onTile(ent, m); }catch(e){}
+        }
+      });
+      const ms=performance.now()-t0;
+      times.aiMs=Math.round((msg&&msg.ms||ms)*10)/10;
+      times.firstMs=Math.round((msg&&msg.firstMs||first||0)*10)/10;
+      times.tiles=msg&&msg.tiles||nTiles;
+      times.backend=msg&&msg.backend||times.backend;
+      times.inW=Math.round(tgt.w/4); times.inH=Math.round(tgt.h/4);
+      times.outW=work.width; times.outH=work.height;
+      times.skipped=false;
+      noteHeap();
+      dropInksForAI(ent);
+      ent.aiDone=true;
+      memPut(k, work);
+      idbPut(k, work);
+      return work;
+    }catch(e){
       const why=String(e&&e.message||e);
       times.lastWhy=why;
       // A single page failing (OOM, a dropped tile) is not "this device can't run AI".
       if(!times.backend) giveUp(why);
-      return null;
+      return ent.ai&&ent.ai.width?ent.ai:null;
     }
-    const ms=performance.now()-t0;
-    times.aiMs=Math.round(ms*10)/10; times.backend=msg.backend||times.backend;
-    noteHeap();
-    return applyResult(ent, msg, k);
   }
 
   function enqueue(ent, opts){
-    if(!wantAI()||!ent||!ent.canvas||ent.ai) return;
-    const k=cacheKey(ent);
+    if(!wantAI()||!ent||!ent.canvas) return;
+    const o=opts||{};
+    const tgt=capTarget(displayTarget(ent.canvas, o));
+    if(isAlreadySharp(ent.canvas, tgt)){
+      markSkip(ent);
+      if((o.prio||0)===0) setProgSharp();
+      if(o.onReady) try{ o.onReady(ent); }catch(e){}
+      return;
+    }
+    if(ent.aiDone&&ent.ai&&ent.ai.width>=tgt.w*0.98) { if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
+    const k=cacheKey(ent, tgt);
     const cached=memGet(k);
-    if(cached){ ent.ai=cached; if(opts&&opts.onReady) try{ opts.onReady(ent); }catch(e){} return; }
-    if(q.some(j=>j.ent===ent)) { if(opts&&opts.onReady){ const j=q.find(x=>x.ent===ent); if(j){ const prev=j.opts.onReady; j.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{opts.onReady(e);}catch(er){} }; } } return; }
-    q.push({ent, opts:opts||{}, prio:opts&&opts.prio!=null?opts.prio:0});
+    if(cached){ ent.ai=cached; if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
+    if(q.some(j=>j.ent===ent)) { if(o.onReady){ const j=q.find(x=>x.ent===ent); if(j){ const prev=j.opts.onReady; j.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{o.onReady(e);}catch(er){} }; j.opts=Object.assign({}, j.opts, o, {onReady:j.opts.onReady}); if(o.prio!=null&&o.prio<j.prio){ j.prio=o.prio; q.sort((a,b)=>a.prio-b.prio); } } } return; }
+    const prio=o.prio!=null?o.prio:0;
+    if(prio===0) visLeft++;
+    q.push({ent, opts:o, prio});
     q.sort((a,b)=>a.prio-b.prio);
     // opportunistic IDB hit without blocking paint
     idbGet(k).then(rec=>canvasFromRec(rec)).then(c=>{
-      if(!c||ent.ai) return;
-      memPut(k,c); ent.ai=c;
-      if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
-      const i=q.findIndex(j=>j.ent===ent); if(i>=0){ const job=q.splice(i,1)[0]; if(job.opts.onReady) try{ job.opts.onReady(ent); }catch(e){} }
+      if(!c||(ent.aiDone&&ent.ai&&ent.ai.width>=tgt.w*0.98)) return;
+      memPut(k,c); ent.ai=c; dropInksForAI(ent);
+      const i=q.findIndex(j=>j.ent===ent); if(i>=0){ const job=q.splice(i,1)[0]; if(job.prio===0) visLeft=Math.max(0,visLeft-1); if(job.opts.onReady) try{ job.opts.onReady(ent); }catch(e){} }
     }).catch(()=>{});
     pumpQ();
   }
@@ -416,10 +561,21 @@ const Upscale=(()=>{
   function pumpQ(){
     if(running||!wantAI()) return;
     if(paused()){ setTimeout(pumpQ, 90); return; }
-    while(q.length&&(q[0].ent.ai||!q[0].ent.canvas||q[0].ent.canvas.width<2)) q.shift();
-    const job=q.shift(); if(!job) return;
+    while(q.length){
+      const top=q[0], tgt=capTarget(displayTarget(top.ent.canvas||{width:1,height:1}, top.opts));
+      if(!top.ent.canvas||top.ent.canvas.width<2||top.ent.aiSkip||(top.ent.aiDone&&top.ent.ai&&top.ent.ai.width>=tgt.w*0.98)) q.shift();
+      else break;
+    }
+    // Prefetch only after the visible page has been processed.
+    if(q.length&&q[0].prio>0&&(visLeft>0||runningPrio===0&&q.some(j=>j.prio===0))){
+      if(q.some(j=>j.prio===0)) { /* wait for visible jobs to be pulled first — already sorted */ }
+    }
+    const visible=q.find(j=>j.prio===0);
+    const job=visible||((visLeft<=0)?q[0]:null);
+    if(!job) return;
+    const ix=q.indexOf(job); if(ix>=0) q.splice(ix,1);
     startWorker().then(()=>runEnt(job.ent, job.opts)).then(c=>{
-      if(c&&job.opts.onReady) try{ job.opts.onReady(job.ent); }catch(e){}
+      if(job.opts.onReady) try{ job.opts.onReady(job.ent); }catch(e){}
     }).catch(e=>{
       if(!times.backend) giveUp(e&&e.message||e);
       else { times.lastWhy=String(e&&e.message||e); pumpQ(); }
@@ -437,11 +593,12 @@ const Upscale=(()=>{
     const prev=mode; mode=next; store.set(KEY, next);
     syncUI();
     if(next==='ai'){ ensureAssets(); startWorker().catch(e=>giveUp(e&&e.message||e)); }
+    else hideProg();
     if(prev!==next){
       try{
         if(typeof dropInksCache==='function') dropInksCache();
         if(R.comic&&R.doc){ if(Fit.on){ if(R.viewEl) R.viewEl.querySelectorAll('.pg').forEach(d=>{ delete d.dataset.w; delete d.dataset.h; }); Fit.fillVisible(); } else renderView(); }
-        if(next==='ai') prefetchAI();
+        // Prefetch of neighbors waits until the visible page has been handled (pumpQ).
       }catch(e){}
     }
   }
@@ -461,19 +618,38 @@ const Upscale=(()=>{
 
   function forceFallback(why){ giveUp(why||'forced'); }
 
-  function processCanvas(src){
-    // test hook: sharpen + AI on an arbitrary canvas
+  function processCanvas(src, opts){
+    // test hook: sharpen + AI on an arbitrary canvas. opts.cssW / opts.targetW set the screen target.
+    const o=opts||{};
     const ent={canvas:src, page:'test'};
     const t0=performance.now();
     const sharp=sharpenGL(src)||sharpenCPU(src);
     const sharpMs=Math.round((performance.now()-t0)*10)/10;
     times.sharpenMs=sharpMs;
-    return startWorker().then(()=>sendUpscale(src)).then(msg=>{
-      const c=document.createElement('canvas'); c.width=msg.width; c.height=msg.height;
-      c.getContext('2d',{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(msg.rgba), msg.width, msg.height),0,0);
-      times.aiMs=Math.round((msg.ms||0)*10)/10; times.backend=msg.backend||times.backend;
+    const tgt=capTarget(displayTarget(src, o));
+    if(isAlreadySharp(src, tgt)){
+      times.skipped=true; times.aiMs=0; times.tiles=0; times.firstMs=0;
+      times.outW=src.width; times.outH=src.height;
+      setProgSharp();
+      return Promise.resolve({sharp, sharpMs, ai:src, aiMs:0, backend:times.backend, srcW:src.width, srcH:src.height, aiW:src.width, aiH:src.height, skipped:true, alreadySharp:true, tiles:0, firstMs:0, inW:src.width, inH:src.height});
+    }
+    const work=seedWorkCanvas(sharp||src, tgt);
+    let first=0, nTiles=0, tFirst=0;
+    const tAi=performance.now();
+    return startWorker().then(()=>sendUpscale(src, {
+      cssW:o.cssW, targetW:tgt.w, targetH:tgt.h, prio:0,
+      onTile:m=>{ nTiles++; if(!first){ first=m.firstMs|| (performance.now()-tAi); tFirst=performance.now()-tAi; } blitTile(work, m); }
+    })).then(msg=>{
+      times.aiMs=Math.round((msg.ms|| (performance.now()-tAi))*10)/10;
+      times.firstMs=Math.round((msg.firstMs||first||tFirst||0)*10)/10;
+      times.tiles=msg.tiles||nTiles;
+      times.backend=msg.backend||times.backend;
+      times.skipped=false;
+      times.inW=Math.round(tgt.w/4); times.inH=Math.round(tgt.h/4);
+      times.outW=work.width; times.outH=work.height;
       noteHeap();
-      return {sharp, sharpMs, ai:c, aiMs:times.aiMs, backend:times.backend, srcW:src.width, srcH:src.height, aiW:c.width, aiH:c.height};
+      hideProg();
+      return {sharp, sharpMs, ai:work, aiMs:times.aiMs, backend:times.backend, srcW:src.width, srcH:src.height, aiW:work.width, aiH:work.height, skipped:false, tiles:times.tiles, firstMs:times.firstMs, inW:times.inW, inH:times.inH};
     });
   }
 
@@ -500,10 +676,16 @@ const Upscale=(()=>{
     if(Inks.want()&&!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors());
     if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas){
       const page=String(d.dataset.p);
-      enqueue(ent,{page:+page, cssW, prio:0, onReady:()=>{
+      let painted=false;
+      enqueue(ent,{page:+page, cssW, prio:0, el:d, onTile:()=>{
+        if(!d.isConnected||String(d.dataset.p)!==page||isTurning()||!ent.ai) return;
+        if(!painted){ painted=true; paint(d,ent,w,h,align,half,true); }
+        // later tiles blit into the same canvas already on screen
+      }, onReady:()=>{
         if(!d.isConnected||String(d.dataset.p)!==page||isTurning()) return;
+        if(ent.aiSkip) return;
         if(!ent.ai) return;
-        paint(d,ent,w,h,align,half,true);
+        if(!painted) paint(d,ent,w,h,align,half,true);
       }});
     }
     return c;
@@ -705,5 +887,5 @@ const Upscale=(()=>{
     });
   }
 
-  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, retry:()=>set('ai'), processCanvas, times, userMsg:()=>userMsg, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, retry:()=>set('ai'), processCanvas, times, userMsg:()=>userMsg, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3', displayTarget, isAlreadySharp, hideProg};
 })();
