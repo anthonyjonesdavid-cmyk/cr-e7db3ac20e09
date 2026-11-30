@@ -9,7 +9,7 @@ function isTurning(){ return !!(flip||animating||flipBusy); }
 const cache=new Map(); let cachePx=0;
 const pinned=new Set();   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
-function freeEntry(e){ if(!e) return; freeCanvas(e.canvas); if(e.inks){ freeCanvas(e.inks); e.inks=null; e.inksKey=null; } if(e.inksPrev){ for(const k in e.inksPrev) freeCanvas(e.inksPrev[k]); e.inksPrev=null; e.inksPrevKey=null; } }
+function freeEntry(e){ if(!e) return; freeCanvas(e.canvas); if(e.inks){ freeCanvas(e.inks); e.inks=null; e.inksKey=null; } if(e.inksPrev){ for(const k in e.inksPrev) freeCanvas(e.inksPrev[k]); e.inksPrev=null; e.inksPrevKey=null; } if(e.sharp){ if(!(typeof Upscale!=='undefined'&&Upscale.holds(e.sharp))) freeCanvas(e.sharp); e.sharp=null; e.sharpKey=null; } if(e.ai){ if(!(typeof Upscale!=='undefined'&&Upscale.holds(e.ai))) freeCanvas(e.ai); e.ai=null; } }
 function cachePut(k,e){ if(cache.has(k)){ freeEntry(e); return cache.get(k); } cache.set(k,e); cachePx+=e.px;
   while(cachePx>CACHE_BUDGET&&cache.size>1){ let evicted=false;
     for(const [ok,oe] of cache){ if(ok===k||pinned.has(ok)) continue; cache.delete(ok); cachePx-=oe.px; freeEntry(oe); evicted=true; break; }
@@ -37,9 +37,9 @@ function noteAspect(i,a){ const old=R.aspects[i]; R.aspects[i]=a; if(i>0&&!R.com
   if(R.spread) return;   // spread geometry doesn't depend on individual page shapes
   if(R.half&&old&&(old>WIDE)!==(a>WIDE)&&i>0){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) relayout(true); },30); return; } if(old&&Math.abs(old-a)/a>0.03&&R.viewEl&&pagesOf(R.views[R.vi]).includes(i)){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) renderView(); },30); } }
 function requestPage(i,w,h,prio){ const key=keyFor(i,w,h); const e=cacheGet(key); if(e) return Promise.resolve(e); const doc=R.doc;
-  if(i===R.n) return enqueue(key,'page',i,prio,async()=>{ const c=await drawEndCard(w,h); return cachePut(key,{canvas:c,px:c.width*c.height}); });
+  if(i===R.n) return enqueue(key,'page',i,prio,async()=>{ const c=await drawEndCard(w,h); return cachePut(key,{canvas:c,px:c.width*c.height,page:i}); });
   return enqueue(key,'page',i,prio,async()=>{ if(window.__crSlow) await new Promise(r=>setTimeout(r,window.__crSlow)); const page=await doc.getPage(i+1); const vp=page.getViewport({scale:1}); noteAspect(i,vp.width/vp.height);
-    const c=await renderToCanvas(page,w,h,DPR,BASE_MAX_PX); page.cleanup(); return cachePut(key,{canvas:c,px:c.width*c.height}); }); }
+    const c=await renderToCanvas(page,w,h,DPR,BASE_MAX_PX); page.cleanup(); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,native:{w:vp.width,h:vp.height}}); }); }
 
 /* ---- v32 diagnostics: pixel size of the largest image embedded in a page (scan resolution), vs the page's size on screen ---- */
 async function pageSourceRes(i){ const doc=R.doc; if(!doc) return null; const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), ops=await pg.getOperatorList(); let best=null;
@@ -108,7 +108,9 @@ function adoptCanvas(ent){ const src=bmpOf(ent); if(src&&!src.isConnected) retur
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
 function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:align}); if(half) d.dataset.half=half; else delete d.dataset.half; const fw=half?w*2:w;
   const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')&&!d.dataset.interim) return;
-    d.classList.remove('loading'); d.querySelectorAll('canvas,.phn').forEach(x=>x.remove()); const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
+    d.classList.remove('loading');
+    if(typeof Upscale!=='undefined'){ Upscale.paint(d,ent,w,h,align,half,false); return; }
+    d.querySelectorAll('canvas,.phn').forEach(x=>x.remove()); const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
   const e=cacheGet(keyFor(i,fw,h)); if(e){ show(e); return; }
   const any=cacheAny(i); if(any){ show(any); d.dataset.interim='1'; }
   else { d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i+1; d.prepend(ph); }
@@ -133,7 +135,7 @@ function renderView(){
 function pinAround(){ pinned.clear();
   [-2,-1,0,1,2].forEach(d=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv);
     visualPages(v).forEach((p,j)=>{ if(p==null) return; pinned.add(keyFor(p,hv?g[j].w*2:g[j].w,g[j].h)); }); }); }
-function warmEnt(ent,cssW){ if(!ent||!Inks.want()||Inks._drag||isTurning()) return; try{ inksOf(ent,cssW); }catch(e){} }
+function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(typeof Upscale!=='undefined'&&Upscale.active()) Upscale.ensureSharp(ent); if(typeof Upscale!=='undefined'&&Upscale.wantAI()) Upscale.enqueue(ent,{cssW,prio:2}); if(Inks.want()) inksOf(ent,cssW); }catch(e){} }
 function destReady(t){ if(t==null||t<0||t>=R.views.length) return true; const v=R.views[t], hv=halfOf(t), g=geom(v,hv);
   return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e) return false; if(Inks.want()&&!e.inks){ warmEnt(e,w); return !!e.inks; } return true; }); }
 function prefetch(){ pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
@@ -278,11 +280,12 @@ function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src
   for(let p=0,i=0;p<n;p++,i+=4){ const gv=g[p], un=(1+a)*gv-a*blur[p], sharp=un<gv?un:gv, m=inksLerp(INKS_MASK,gv,0.1,9);
     let v=m*sharp+(1-m)*gv; if(v<0)v=0; else if(v>1)v=1; const t=tone(v)*255; d[i]=d[i+1]=d[i+2]=t; d[i+3]=255; }
   ctx.putImageData(img,0,0); return out; }
-function inksOf(ent,cssW){ const p=inksParams(), key=p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+ent.canvas.width+'x'+ent.canvas.height;
+function inksBase(ent){ return (typeof Upscale!=='undefined'&&Upscale.baseCanvas(ent))||ent.canvas; }
+function inksOf(ent,cssW){ const src=inksBase(ent), p=inksParams(), key=p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+src.width+'x'+src.height;
   if(ent.inks&&ent.inksKey===key) return {canvas:ent.inks};
-  if(Inks._deferBake) return ent.inks?{canvas:ent.inks}:ent;
+  if(Inks._deferBake) return ent.inks?{canvas:ent.inks}:{canvas:src};
   if(ent.inks) freeCanvas(ent.inks);
-  ent.inks=bakeInksCanvas(ent.canvas,cssW,p.amount,p.sigmaCss,inksToneFn(p)); ent.inksKey=key; return {canvas:ent.inks}; }
+  ent.inks=bakeInksCanvas(src,cssW,p.amount,p.sigmaCss,inksToneFn(p)); ent.inksKey=key; return {canvas:ent.inks}; }
 
 /* v73: process RGBA in a worker so a full-quality bake does not stall the slider */
 const INKS_PROCESS_SRC=String.raw`const INKS_MASK=[1,1,1,1,0.67,0,0,0,0,0,0];
@@ -439,16 +442,16 @@ const Inks={
     this.pageEls().forEach(d=>{ d.classList.remove('inks-live'); const layer=d.querySelector('.inks-prev'); if(layer) layer.remove();
       d.querySelectorAll('canvas.inks-baked').forEach(c=>{ c.style.filter=''; c.style.opacity=''; }); }); },
   prepareAnchors(){ if(!this.want()||!R.comic) return; this.pageEls().forEach(d=>this.prepareOne(d)); },
-  prepareOne(d){ const ent=this.entryOf(d); if(!ent||!ent.canvas||ent.inksPrevBusy) return; const cssW=this.cssWOf(d)||ent.canvas.width;
-    if(ent.inksPrev&&ent.inksPrevKey===cssW+'|'+ent.canvas.width+'x'+ent.canvas.height) return;
+  prepareOne(d){ const ent=this.entryOf(d); if(!ent||!ent.canvas||ent.inksPrevBusy) return; const src=inksBase(ent), cssW=this.cssWOf(d)||src.width;
+    if(ent.inksPrev&&ent.inksPrevKey===cssW+'|'+src.width+'x'+src.height) return;
     ent.inksPrevBusy=true;
     this._anchorQ=this._anchorQ.catch(()=>{}).then(()=>this._bakeAnchors(ent,cssW)).finally(()=>{ ent.inksPrevBusy=false; }); },
   async _bakeAnchors(ent,cssW){
-    const key=cssW+'|'+ent.canvas.width+'x'+ent.canvas.height;
+    const src0=inksBase(ent), key=cssW+'|'+src0.width+'x'+src0.height;
     if(ent.inksPrev&&ent.inksPrevKey===key) return;
     await afterFrame();
     if(ent.inksPrev&&ent.inksPrevKey===key) return;
-    const src=ent.canvas, max=720, scale=Math.min(1, max/Math.max(src.width,src.height));
+    const src=src0, max=720, scale=Math.min(1, max/Math.max(src.width,src.height));
     let small=src, own=false;
     if(scale<1){ small=document.createElement('canvas'); small.width=Math.max(1,Math.round(src.width*scale)); small.height=Math.max(1,Math.round(src.height*scale));
       small.getContext('2d',{alpha:false}).drawImage(src,0,0,small.width,small.height); own=true; }
@@ -474,11 +477,12 @@ const Inks={
     for(const d of els){
       if(this._gen!==gen) return;
       const ent=this.entryOf(d); if(!ent||!ent.canvas) continue;
-      const cssW=this.cssWOf(d)||ent.canvas.width;
-      const key=p.amount+'|'+p.sigmaCss+'|tbl:'+p.toneStr+'|'+cssW+'|'+ent.canvas.width+'x'+ent.canvas.height;
+      const src=inksBase(ent);
+      const cssW=this.cssWOf(d)||src.width;
+      const key=p.amount+'|'+p.sigmaCss+'|tbl:'+p.toneStr+'|'+cssW+'|'+src.width+'x'+src.height;
       if(!(ent.inks&&ent.inksKey===key)){
         let baked=null;
-        try{ baked=await bakeInksAsync(ent.canvas,cssW,p.amount,p.sigmaCss,p.tone); }catch(e){ const tbl=p.tone; baked=bakeInksCanvas(ent.canvas,cssW,p.amount,p.sigmaCss,x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }); }
+        try{ baked=await bakeInksAsync(src,cssW,p.amount,p.sigmaCss,p.tone); }catch(e){ const tbl=p.tone; baked=bakeInksCanvas(src,cssW,p.amount,p.sigmaCss,x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }); }
         if(this._gen!==gen){ if(baked) freeCanvas(baked); return; }
         if(ent.inks) freeCanvas(ent.inks);
         ent.inks=baked; ent.inksKey=key;
@@ -1100,7 +1104,7 @@ function peekScrub(){ scrubbing=true; scrubPeek=true; clearTimeout(R.uiT); clear
 scrub.addEventListener('pointerdown',e=>{ e.stopPropagation(); peekScrub(); });
 scrub.addEventListener('input',()=>{ peekScrub(); });
 scrub.addEventListener('change',()=>{ applyScrub(+scrub.value); fadeBubble(); });
-$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)}]); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
+$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), handle:(ev,close)=>{ const b=ev.target.closest('button[data-up]'); if(!b) return; Upscale.set(b.dataset.up); close(); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
 let pagesIO=null;
 function openPages(){ const grid=$('#pgrid'), cur=new Set(pagesOf(R.views[R.vi]));
   grid.innerHTML=R.seq.map((i,k)=>`<button data-p="${i}" class="${cur.has(i)?'cur':''}"><div class="th"></div><span>${k+1}</span></button>`).join('');

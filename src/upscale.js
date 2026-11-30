@@ -1,0 +1,489 @@
+/* ================= page sharpness: Off / Sharpen / AI upscale (cr-v78) ================= */
+const Upscale=(()=>{
+  const KEY='upscale';
+  const MODES=['off','sharpen','ai'];
+  const IDB_NAME='cr-upscale', IDB_VER=1, IDB_CAP=80*1024*1024;
+  const MEM_MAX=8, MEM_PX=IS_IOS?16e6:24e6;
+  const OUT_MAX=IS_IOS?8e6:12e6;
+  const AI_BUDGET_MS=12000;
+  const TILE=IS_IOS?128:160, OVERLAP=8;
+  const CACHE_VER='v1';
+
+  let mode=store.get(KEY,'off');
+  if(!MODES.includes(mode)) mode='off';
+  let fallback=false, worker=null, readyP=null, seq=0, running=false;
+  const q=[];                       // pending {ent,opts,prio}
+  const inflight=new Map();         // id -> job
+  const mem=new Map();              // key -> {canvas,px,t}
+  let memPx=0, workCount=0;
+  const times={sharpenMs:0, aiMs:0, backend:null, lastWhy:null, peakJsHeap:0};
+  const holds=new WeakSet();
+
+  function active(){ return mode==='sharpen'||(mode==='ai'); }
+  function wantAI(){ return mode==='ai'&&!fallback; }
+  function getMode(){ return mode; }
+  function paused(){ return isTurning()||(typeof scrubPeek!=='undefined'&&scrubPeek)||(Inks&&Inks._drag); }
+
+  function baseCanvas(ent){
+    if(!ent) return null;
+    if(mode==='ai'&&ent.ai&&ent.ai.width>0) return ent.ai;
+    if(active()&&ent.sharp&&ent.sharp.width>0) return ent.sharp;
+    return ent.canvas;
+  }
+
+  function cacheKey(ent){
+    const c=ent&&ent.canvas; if(!c) return '';
+    const id=(R.comic&&R.comic.id)||'x';
+    const p=ent.page!=null?ent.page:'p';
+    return id+'|'+p+'|'+c.width+'x'+c.height+'|'+CACHE_VER;
+  }
+
+  function noteHeap(){
+    try{ const m=performance.memory; if(m&&m.usedJSHeapSize>times.peakJsHeap) times.peakJsHeap=m.usedJSHeapSize; }catch(e){}
+  }
+
+  function setDot(on){
+    const el=document.getElementById('upDot'); if(!el) return;
+    if(on){ el.hidden=false; el.classList.add('on'); el.setAttribute('aria-hidden','false'); }
+    else { el.hidden=true; el.classList.remove('on'); el.setAttribute('aria-hidden','true'); }
+  }
+  function bumpWork(d){ workCount=Math.max(0, workCount+d); setDot(workCount>0&&wantAI()); }
+
+  /* ---- Sharpen: contrast-adaptive (CAS) via WebGL, CPU fallback ---- */
+  let glC=null, gl=null, prog=null, buf=null, uTex=null, uPx=null, uAmt=null, aPos=null;
+
+  const VS='attribute vec2 aPos; varying vec2 vUv; void main(){ vUv=vec2((aPos.x+1.0)*0.5, (aPos.y+1.0)*0.5); gl_Position=vec4(aPos,0.0,1.0); }';
+  const FS=[
+    'precision mediump float; varying vec2 vUv; uniform sampler2D uTex; uniform vec2 uPx; uniform float uAmt;',
+    'void main(){',
+    '  vec3 c=texture2D(uTex,vUv).rgb;',
+    '  vec3 n=texture2D(uTex,vUv+vec2(0.0,-uPx.y)).rgb;',
+    '  vec3 s=texture2D(uTex,vUv+vec2(0.0, uPx.y)).rgb;',
+    '  vec3 e=texture2D(uTex,vUv+vec2( uPx.x,0.0)).rgb;',
+    '  vec3 w=texture2D(uTex,vUv+vec2(-uPx.x,0.0)).rgb;',
+    '  vec3 nw=texture2D(uTex,vUv+vec2(-uPx.x,-uPx.y)).rgb;',
+    '  vec3 ne=texture2D(uTex,vUv+vec2( uPx.x,-uPx.y)).rgb;',
+    '  vec3 sw=texture2D(uTex,vUv+vec2(-uPx.x, uPx.y)).rgb;',
+    '  vec3 se=texture2D(uTex,vUv+vec2( uPx.x, uPx.y)).rgb;',
+    '  vec3 mn=min(c,min(min(min(n,s),min(e,w)),min(min(nw,ne),min(sw,se))));',
+    '  vec3 mx=max(c,max(max(max(n,s),max(e,w)),max(max(nw,ne),max(sw,se))));',
+    '  vec3 amp=clamp(min(mn,1.0-mx)/(mx-mn+1e-4),0.0,1.0);',
+    '  amp=sqrt(amp);',
+    '  float k=uAmt; vec3 wt=vec3(1.0)+4.0*(amp*k);',
+    '  vec3 sh=((n+s+e+w)*(amp*k)+c)/wt;',
+    '  gl_FragColor=vec4(clamp(sh,0.0,1.0),1.0);',
+    '}'
+  ].join('\n');
+
+  function compile(g,type,src){ const s=g.createShader(type); g.shaderSource(s,src); g.compileShader(s); if(!g.getShaderParameter(s,g.COMPILE_STATUS)){ g.deleteShader(s); return null; } return s; }
+  function ensureGL(){
+    if(gl&&!gl.isContextLost()&&prog) return gl;
+    glC=document.createElement('canvas');
+    const opts={premultipliedAlpha:false, preserveDrawingBuffer:true, alpha:false, antialias:false};
+    gl=glC.getContext('webgl',opts)||glC.getContext('experimental-webgl',opts);
+    if(!gl) return null;
+    const vs=compile(gl,gl.VERTEX_SHADER,VS), fs=compile(gl,gl.FRAGMENT_SHADER,FS);
+    if(!vs||!fs){ gl=null; return null; }
+    prog=gl.createProgram(); gl.attachShader(prog,vs); gl.attachShader(prog,fs); gl.linkProgram(prog);
+    if(!gl.getProgramParameter(prog,gl.LINK_STATUS)){ gl=null; prog=null; return null; }
+    aPos=gl.getAttribLocation(prog,'aPos');
+    uTex=gl.getUniformLocation(prog,'uTex'); uPx=gl.getUniformLocation(prog,'uPx'); uAmt=gl.getUniformLocation(prog,'uAmt');
+    buf=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,buf);
+    gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+    return gl;
+  }
+
+  function sharpenCPU(src){
+    const w=src.width, h=src.height;
+    const out=document.createElement('canvas'); out.width=w; out.height=h;
+    const sctx=src.getContext('2d',{willReadFrequently:true});
+    const img=sctx.getImageData(0,0,w,h), d=img.data;
+    const dst=out.getContext('2d',{alpha:false}).createImageData(w,h), o=dst.data;
+    const amt=1.15;
+    const at=(x,y,c)=>{ x=x<0?0:x>=w?w-1:x; y=y<0?0:y>=h?h-1:y; return d[(y*w+x)*4+c]/255; };
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      for(let c=0;c<3;c++){
+        const C=at(x,y,c), n=at(x,y-1,c), s=at(x,y+1,c), e=at(x+1,y,c), ww=at(x-1,y,c);
+        let mn=Math.min(C,n,s,e,ww), mx=Math.max(C,n,s,e,ww);
+        const amp=Math.sqrt(Math.max(0, Math.min(mn,1-mx)/(mx-mn+1e-4)));
+        const k=amt*amp, wt=1+4*k, sh=( (n+s+e+ww)*k + C )/wt;
+        o[(y*w+x)*4+c]=Math.max(0,Math.min(255, Math.round(sh*255)));
+      }
+      o[(y*w+x)*4+3]=255;
+    }
+    out.getContext('2d',{alpha:false}).putImageData(dst,0,0);
+    return out;
+  }
+
+  function sharpenGL(src){
+    const g=ensureGL(); if(!g) return null;
+    const w=src.width, h=src.height;
+    if(w<2||h<2) return null;
+    if(glC.width!==w||glC.height!==h){ glC.width=w; glC.height=h; }
+    g.viewport(0,0,w,h);
+    g.useProgram(prog);
+    g.pixelStorei(g.UNPACK_FLIP_Y_WEBGL, true);
+    const tex=g.createTexture();
+    g.bindTexture(g.TEXTURE_2D, tex);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, g.LINEAR);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, g.LINEAR);
+    try{ g.texImage2D(g.TEXTURE_2D,0,g.RGBA,g.RGBA,g.UNSIGNED_BYTE,src); }
+    catch(e){ g.deleteTexture(tex); return null; }
+    g.uniform1i(uTex,0); g.uniform2f(uPx,1/w,1/h); g.uniform1f(uAmt,1.15);
+    g.bindBuffer(g.ARRAY_BUFFER, buf);
+    g.enableVertexAttribArray(aPos); g.vertexAttribPointer(aPos,2,g.FLOAT,false,0,0);
+    g.drawArrays(g.TRIANGLE_STRIP,0,4);
+    g.deleteTexture(tex);
+    const out=document.createElement('canvas'); out.width=w; out.height=h;
+    out.getContext('2d',{alpha:false}).drawImage(glC,0,0);
+    return out;
+  }
+
+  function aboveNative(ent){
+    const c=ent&&ent.canvas; if(!c) return false;
+    if(ent.native&&ent.native.w>0) return (c.width*c.height)>(ent.native.w*ent.native.h)*1.15;
+    return true; // pdf.js already renders above 72dpi on retina; sharpen anyway when asked
+  }
+
+  function ensureSharp(ent){
+    if(!ent||!ent.canvas||ent.canvas.width<2) return ent.canvas;
+    if(!active()) return ent.canvas;
+    if(!aboveNative(ent)) return ent.canvas;
+    const key=ent.canvas.width+'x'+ent.canvas.height;
+    if(ent.sharp&&ent.sharpKey===key&&ent.sharp.width>0) return ent.sharp;
+    const t0=performance.now();
+    let out=null;
+    try{ out=sharpenGL(ent.canvas); }catch(e){ out=null; }
+    if(!out) try{ out=sharpenCPU(ent.canvas); }catch(e){ out=null; }
+    times.sharpenMs=Math.round((performance.now()-t0)*10)/10;
+    if(!out) return ent.canvas;
+    if(ent.sharp) freeCanvas(ent.sharp);
+    ent.sharp=out; ent.sharpKey=key;
+    return out;
+  }
+
+  /* ---- IndexedDB result cache (separate from comic-reader v3) ---- */
+  function idbOpen(){
+    return new Promise((res,rej)=>{
+      try{
+        const r=indexedDB.open(IDB_NAME, IDB_VER);
+        r.onupgradeneeded=()=>{ const db=r.result; if(!db.objectStoreNames.contains('pages')) db.createObjectStore('pages',{keyPath:'k'}); };
+        r.onsuccess=()=>res(r.result); r.onerror=()=>rej(r.error);
+      }catch(e){ rej(e); }
+    });
+  }
+  async function idbGet(k){
+    try{
+      const db=await idbOpen();
+      return await new Promise((res,rej)=>{
+        const tx=db.transaction('pages','readonly');
+        const rq=tx.objectStore('pages').get(k);
+        rq.onsuccess=()=>res(rq.result||null); rq.onerror=()=>rej(rq.error);
+      });
+    }catch(e){ return null; }
+  }
+  async function idbTrim(db, extra){
+    try{
+      const recs=await new Promise((res,rej)=>{
+        const tx=db.transaction('pages','readonly');
+        const rq=tx.objectStore('pages').getAll();
+        rq.onsuccess=()=>res(rq.result||[]); rq.onerror=()=>rej(rq.error);
+      });
+      let total=recs.reduce((s,r)=>s+(r.bytes||0),0)+extra;
+      if(total<=IDB_CAP) return;
+      recs.sort((a,b)=>(a.t||0)-(b.t||0));
+      const drop=[];
+      for(const r of recs){ if(total<=IDB_CAP) break; drop.push(r.k); total-=(r.bytes||0); }
+      if(!drop.length) return;
+      await new Promise((res,rej)=>{
+        const tx=db.transaction('pages','readwrite');
+        const st=tx.objectStore('pages');
+        drop.forEach(k=>st.delete(k));
+        tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error);
+      });
+    }catch(e){}
+  }
+  async function idbPut(k, canvas){
+    try{
+      const blob=await new Promise(res=>{ try{ canvas.toBlob(b=>res(b),'image/png'); }catch(e){ res(null); } });
+      if(!blob) return;
+      const db=await idbOpen();
+      await idbTrim(db, blob.size);
+      await new Promise((res,rej)=>{
+        const tx=db.transaction('pages','readwrite');
+        tx.objectStore('pages').put({k, blob, w:canvas.width, h:canvas.height, bytes:blob.size, t:Date.now()});
+        tx.oncomplete=()=>res(); tx.onerror=()=>rej(tx.error);
+      });
+    }catch(e){}
+  }
+  async function canvasFromRec(rec){
+    if(!rec||!rec.blob) return null;
+    try{
+      const bmp=await createImageBitmap(rec.blob);
+      const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height;
+      c.getContext('2d',{alpha:false}).drawImage(bmp,0,0);
+      if(bmp.close) bmp.close();
+      return c;
+    }catch(e){
+      try{
+        const url=URL.createObjectURL(rec.blob), img=new Image();
+        await new Promise((res,rej)=>{ img.onload=res; img.onerror=rej; img.src=url; });
+        const c=document.createElement('canvas'); c.width=img.naturalWidth; c.height=img.naturalHeight;
+        c.getContext('2d',{alpha:false}).drawImage(img,0,0);
+        URL.revokeObjectURL(url);
+        return c;
+      }catch(e2){ return null; }
+    }
+  }
+
+  function memPut(k, canvas){
+    if(!k||!canvas) return;
+    const px=canvas.width*canvas.height;
+    if(mem.has(k)){ const old=mem.get(k); memPx-=old.px; if(old.canvas&&old.canvas!==canvas&&!holds.has(old.canvas)) freeCanvas(old.canvas); mem.delete(k); }
+    mem.set(k,{canvas, px, t:Date.now()}); holds.add(canvas); memPx+=px;
+    while((mem.size>MEM_MAX||memPx>MEM_PX)&&mem.size>1){
+      const first=mem.keys().next().value;
+      const old=mem.get(first); mem.delete(first); memPx-=old.px;
+      // don't free if some cache entry still points at it
+      let used=false; if(typeof cache!=='undefined') cache.forEach(e=>{ if(e.ai===old.canvas||e.sharp===old.canvas) used=true; });
+      if(!used){ holds.delete(old.canvas); freeCanvas(old.canvas); }
+    }
+  }
+  function memGet(k){ const e=mem.get(k); if(!e||!e.canvas||e.canvas.width<2) return null; mem.delete(k); mem.set(k,e); return e.canvas; }
+  function holdsCanvas(c){ return !!(c&&holds.has(c)); }
+
+  /* ---- Worker / ORT ---- */
+  const ASSET_URLS=['vendor/ort/ort.webgpu.min.js','vendor/ort/ort-wasm-simd-threaded.jsep.mjs','vendor/ort/ort-wasm-simd-threaded.jsep.wasm','vendor/upscale/realesr-animevideov3.onnx','upscale-worker.js'];
+
+  function ensureAssets(){
+    ASSET_URLS.forEach(u=>fetch(u).catch(()=>{}));
+  }
+
+  function giveUp(why){
+    if(fallback) return;
+    fallback=true; times.lastWhy=String(why||'fallback');
+    if(mode==='ai'){ mode='sharpen'; store.set(KEY,'sharpen'); syncUI(); }
+    try{ toast('AI upscale isn’t available on this device, using Sharpen.'); }catch(e){}
+    bumpWork(-workCount);
+    try{ if(R.comic&&R.doc){ if(Fit.on) Fit.fillVisible(); else renderView(); } }catch(e){}
+  }
+
+  function startWorker(){
+    if(readyP) return readyP;
+    ensureAssets();
+    readyP=new Promise((res,rej)=>{
+      try{
+        const wurl=new URL('upscale-worker.js', location.href).href;
+        worker=new Worker(wurl);
+      }catch(e){ rej(e); return; }
+      const t=setTimeout(()=>{ rej(new Error('ORT init timed out')); }, 45000);
+      worker.onmessage=ev=>{
+        const m=ev.data||{};
+        if(m.cmd==='ready'){ clearTimeout(t); times.backend=m.backend||'wasm'; res(worker); pumpQ(); return; }
+        if(m.cmd==='progress'){ /* reserved */ return; }
+        if(m.cmd==='done'||m.cmd==='error'){
+          const job=inflight.get(m.id); if(!job) return; inflight.delete(m.id);
+          if(m.cmd==='error') job.reject(new Error(m.message||'upscale failed'));
+          else job.resolve(m);
+          running=false; bumpWork(-1); pumpQ();
+        }
+      };
+      worker.onerror=e=>{ clearTimeout(t); rej(e.error||e.message||e); };
+      const base=new URL('./', location.href).href;
+      worker.postMessage({
+        cmd:'init',
+        ortUrl:new URL('vendor/ort/ort.webgpu.min.js', base).href,
+        wasmPaths:new URL('vendor/ort/', base).href,
+        modelUrl:new URL('vendor/upscale/realesr-animevideov3.onnx', base).href,
+        preferWebGPU:true
+      });
+    }).catch(e=>{ readyP=null; throw e; });
+    return readyP;
+  }
+
+  function outScaleFor(w,h){
+    const px=w*h; if(px<=0) return 2;
+    const cap=OUT_MAX; const s=Math.min(2, Math.sqrt(cap/px));
+    return s<1.15?1:s; // if we can't even do ~1.15x, skip AI later
+  }
+
+  function sendUpscale(canvas){
+    return startWorker().then(()=>new Promise((res,rej)=>{
+      const w=canvas.width, h=canvas.height;
+      const scale=outScaleFor(w,h);
+      if(scale<1.15){ rej(new Error('page too large for AI')); return; }
+      let img;
+      try{ img=canvas.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
+      catch(e){ rej(e); return; }
+      const id=++seq;
+      inflight.set(id,{resolve:res,reject:rej});
+      running=true; bumpWork(1);
+      worker.postMessage({cmd:'upscale', id, width:w, height:h, rgba:img.data.buffer, tile:TILE, overlap:OVERLAP, outScale:scale}, [img.data.buffer]);
+    }));
+  }
+
+  async function applyResult(ent, msg, k){
+    const c=document.createElement('canvas'); c.width=msg.width; c.height=msg.height;
+    const img=new ImageData(new Uint8ClampedArray(msg.rgba), msg.width, msg.height);
+    c.getContext('2d',{alpha:false}).putImageData(img,0,0);
+    memPut(k,c);
+    ent.ai=c;
+    // drop inks baked from the pre-AI source so the next paint uses the 2x canvas
+    if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
+    if(ent.inksPrev){ for(const pk in ent.inksPrev) freeCanvas(ent.inksPrev[pk]); ent.inksPrev=null; ent.inksPrevKey=null; }
+    idbPut(k,c);
+    return c;
+  }
+
+  async function runEnt(ent, opts){
+    if(!wantAI()||!ent||!ent.canvas) return null;
+    const k=cacheKey(ent);
+    const hit=memGet(k);
+    if(hit){ ent.ai=hit; return hit; }
+    const rec=await idbGet(k);
+    if(rec){ const c=await canvasFromRec(rec); if(c){ memPut(k,c); ent.ai=c; return c; } }
+    if(paused()) return null;
+    const t0=performance.now();
+    let msg;
+    try{ msg=await sendUpscale(ent.canvas); }
+    catch(e){
+      const ms=performance.now()-t0;
+      if(/too large|memory|oom|out of memory|WebAssembly|wasm|GPU|failed/i.test(String(e&&e.message||e)) || ms>AI_BUDGET_MS){
+        giveUp(e&&e.message||e); return null;
+      }
+      throw e;
+    }
+    const ms=performance.now()-t0;
+    times.aiMs=Math.round(ms*10)/10; times.backend=msg.backend||times.backend;
+    noteHeap();
+    if(ms>AI_BUDGET_MS){ giveUp('slow '+Math.round(ms)+'ms'); return null; }
+    return applyResult(ent, msg, k);
+  }
+
+  function enqueue(ent, opts){
+    if(!wantAI()||!ent||!ent.canvas||ent.ai) return;
+    const k=cacheKey(ent);
+    const cached=memGet(k);
+    if(cached){ ent.ai=cached; if(opts&&opts.onReady) try{ opts.onReady(ent); }catch(e){} return; }
+    if(q.some(j=>j.ent===ent)) { if(opts&&opts.onReady){ const j=q.find(x=>x.ent===ent); if(j){ const prev=j.opts.onReady; j.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{opts.onReady(e);}catch(er){} }; } } return; }
+    q.push({ent, opts:opts||{}, prio:opts&&opts.prio!=null?opts.prio:0});
+    q.sort((a,b)=>a.prio-b.prio);
+    // opportunistic IDB hit without blocking paint
+    idbGet(k).then(rec=>canvasFromRec(rec)).then(c=>{
+      if(!c||ent.ai) return;
+      memPut(k,c); ent.ai=c;
+      if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
+      const i=q.findIndex(j=>j.ent===ent); if(i>=0){ const job=q.splice(i,1)[0]; if(job.opts.onReady) try{ job.opts.onReady(ent); }catch(e){} }
+    }).catch(()=>{});
+    pumpQ();
+  }
+
+  function pumpQ(){
+    if(running||!wantAI()) return;
+    if(paused()){ setTimeout(pumpQ, 90); return; }
+    while(q.length&&(q[0].ent.ai||!q[0].ent.canvas||q[0].ent.canvas.width<2)) q.shift();
+    const job=q.shift(); if(!job) return;
+    startWorker().then(()=>runEnt(job.ent, job.opts)).then(c=>{
+      if(c&&job.opts.onReady) try{ job.opts.onReady(job.ent); }catch(e){}
+    }).catch(e=>{
+      giveUp(e&&e.message||e);
+    });
+  }
+
+  function set(next, meta){
+    next=String(next||'off');
+    if(!MODES.includes(next)) next='off';
+    if(next==='ai'&&fallback) next='sharpen';
+    const prev=mode; mode=next; store.set(KEY, next);
+    syncUI();
+    if(next==='ai') ensureAssets();
+    if(prev!==next){
+      try{
+        if(typeof dropInksCache==='function') dropInksCache();
+        if(R.comic&&R.doc){ if(Fit.on){ if(R.viewEl) R.viewEl.querySelectorAll('.pg').forEach(d=>{ delete d.dataset.w; delete d.dataset.h; }); Fit.fillVisible(); } else renderView(); }
+        if(next==='ai') prefetchAI();
+      }catch(e){}
+    }
+  }
+
+  function syncUI(){
+    const m=fallback&&mode==='ai'?'sharpen':mode;
+    document.querySelectorAll('[data-up]').forEach(b=>{
+      const on=b.getAttribute('data-up')===m;
+      b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false');
+    });
+  }
+
+  function prefetchAI(){
+    if(!wantAI()||!R.comic||!R.doc||paused()) return;
+    const vis=new Set();
+    try{
+      if(Fit.on){ (Fit.list?Fit.list():[]).slice(0,4).forEach(p=>vis.add(p)); }
+      else {
+        const add=vi=>{ const v=R.views[vi]; if(!v) return; (typeof visualPages==='function'?visualPages(v):v).forEach(p=>{ if(p!=null) vis.add(p); }); };
+        add(R.vi); add(R.vi+1); add(R.vi+2); add(R.vi+3);
+      }
+    }catch(e){}
+    // enqueue happens via warmEnt/fillPage once pages are rendered
+  }
+
+  function forceFallback(why){ giveUp(why||'forced'); }
+
+  function processCanvas(src){
+    // test hook: sharpen + AI on an arbitrary canvas
+    const ent={canvas:src, page:'test'};
+    const t0=performance.now();
+    const sharp=sharpenGL(src)||sharpenCPU(src);
+    const sharpMs=Math.round((performance.now()-t0)*10)/10;
+    times.sharpenMs=sharpMs;
+    return startWorker().then(()=>sendUpscale(src)).then(msg=>{
+      const c=document.createElement('canvas'); c.width=msg.width; c.height=msg.height;
+      c.getContext('2d',{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(msg.rgba), msg.width, msg.height),0,0);
+      times.aiMs=Math.round((msg.ms||0)*10)/10; times.backend=msg.backend||times.backend;
+      noteHeap();
+      return {sharp, sharpMs, ai:c, aiMs:times.aiMs, backend:times.backend, srcW:src.width, srcH:src.height, aiW:c.width, aiH:c.height};
+    });
+  }
+
+  // paint helper used by fillPage
+  function paint(d,ent,w,h,align,half,fade){
+    const cssW=half?w*2:w;
+    if(active() && !(mode==='ai'&&ent.ai)) ensureSharp(ent);
+    const src=Inks.want()?inksOf(ent,cssW):{canvas:baseCanvas(ent)};
+    const shared=src.canvas===ent.canvas||src.canvas===ent.sharp||src.canvas===ent.ai||src.canvas===ent.inks;
+    const c=half?halfCopy(src,half):(fade||(shared&&src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src));
+    if(Inks.want()) c.classList.add('inks-baked');
+    placeCanvas(c,w,h,align);
+    if(fade){
+      const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')];
+      c.classList.add('up-in'); d.prepend(c);
+      requestAnimationFrame(()=>requestAnimationFrame(()=>c.classList.add('on')));
+      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); }); c.classList.remove('up-in','on'); };
+      c.addEventListener('transitionend',done,{once:true});
+      setTimeout(done,420);
+    }else{
+      d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn').forEach(x=>x.remove());
+      d.prepend(c);
+    }
+    if(Inks.want()&&!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors());
+    if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas){
+      const page=String(d.dataset.p);
+      enqueue(ent,{page:+page, cssW, prio:0, onReady:()=>{
+        if(!d.isConnected||String(d.dataset.p)!==page||isTurning()) return;
+        if(!ent.ai) return;
+        paint(d,ent,w,h,align,half,true);
+      }});
+    }
+    return c;
+  }
+
+  function menuHTML(){
+    const m=mode;
+    const btns=[['off','Off'],['sharpen','Sharpen'],['ai','AI']].map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}">${l}</button>`).join('');
+    return `<div class="up-lab">Page sharpness</div><div class="segctl sturn upseg" role="radiogroup" aria-label="Page sharpness">${btns}</div>`;
+  }
+
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
+})();

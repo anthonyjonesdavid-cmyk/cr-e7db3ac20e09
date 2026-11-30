@@ -12,6 +12,7 @@ An offline comic reader for PDF comics. You import PDFs with the iPad file picke
 - Reader: a real 3D page-turn fold that follows your finger, with shading. A small flick of about 20 px turns the page. A slow drag turns it once you pass 13% of the width, and releasing earlier snaps it back. Mostly vertical swipes never turn the page.
 - Portrait shows one page. Landscape shows a two-page spread (the cover sits alone on the right, then pages come in pairs). A 1-up/2-up toggle is in the top bar.
 - Pinch to zoom, double-tap to zoom, and pan while zoomed (pages don't turn while zoomed). Zoomed pages are re-rendered at higher resolution so they stay sharp.
+- Page sharpness (Off / Sharpen / AI upscale) lives in the reader ••• menu and in Settings. Sharpen is a fast edge-aware pass; AI upscale runs an on-device Real-ESRGAN anime/line-art model at 2× (onnxruntime-web, WebGPU or wasm) and crossfades in when ready.
 - Tap the edges to turn pages. Tap the center to show or hide the slim, solid toolbars (title, back to shelf, a page scrubber with a thumbnail preview, a page grid, and "page x of y").
 - Guided panel view: double-tap a panel to zoom to it, then swipe panel by panel in reading order, across page turns. Panels are found on the device with a recursive XY-cut over the gutters, and pages without gutters are split into thirds. Double-tap again or tap Full Page to leave. It can be turned off in Settings.
 - Sharp zoom: when a zoom settles, the visible region is redrawn from the PDF at devicePixelRatio × zoom.
@@ -23,11 +24,11 @@ An offline comic reader for PDF comics. You import PDFs with the iPad file picke
 - Per-comic right-to-left (manga) mode. The app remembers your last page in each comic, including after a reload.
 - Performance: pages render at device pixel ratio (capped at 2) and the 2 neighbouring views on each side are pre-rendered. Rendered pages are kept in an LRU bitmap cache with a pixel budget (about 30 MP on iOS), and evicted canvases are zeroed so iPad memory gets released. PDFs are stored in 4 MB chunks and pdf.js reads them by byte range, so a 200 MB, 220-page PDF never loads into memory all at once.
 - Storage: IndexedDB, plus a `navigator.storage.persist()` request. Settings shows how much storage is used.
-- Offline: a service worker caches the app shell, the vendored pdf.js and worker, and the font.
+- Offline: a service worker caches the app shell, the vendored pdf.js and worker, and the font. The AI upscale model and onnxruntime-web files are cached the first time you turn AI on, then work offline.
 
 ## Files
 `index.html` is generated from `src/` by `./build.sh`, so edit the files in `src/` and then rebuild.
-`vendor/` holds pdf.js 4.10.38 (legacy build, Apache-2.0), its cmaps and standard fonts, and the Bangers font (OFL).
+`vendor/` holds pdf.js 4.10.38 (legacy build, Apache-2.0), its cmaps and standard fonts, and the Bangers font (OFL). AI upscale vendors [realesr-animevideov3](https://github.com/xinntao/Real-ESRGAN) (BSD 3-Clause, © 2021 Xintao Wang; ONNX export from [skillsafe-ai/realesr-animevideov3](https://huggingface.co/skillsafe-ai/realesr-animevideov3), SHA-256 `78baa685a1a92cac6e14ab2af2a8ad0ef56fa48629563b1414e3a7acc54d86e2`) under `vendor/upscale/`, and onnxruntime-web 1.21.1 (MIT) under `vendor/ort/`. Both licenses allow redistribution; see `vendor/upscale/LICENSE-Real-ESRGAN.txt` and `vendor/ort/LICENSE`. The model and runtime are cached on first use, not in the service-worker CORE list.
 The icons are original artwork (`icons/icon.svg`).
 
 ## Rebuild / test
