@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v83 — 2026-11-30
+
+- **The opening grid flies off like it used to.** The v81 “covers land on the shelf” exit is gone: every cover flies outward again, the same way it did in v80 and earlier (about 700ms, easing out, with a little stagger and spin). The v81 flicker fix is kept — the grid stays on a black backdrop until every cover is decoded, then appears in one frame and does not change image until the fly-out; `will-change` is not cleared mid-flight; Home is measured off-screen and only revealed once the fly-out has started, so it cannot flash through. The v75 smoothness and no-adjacent-duplicate placement are unchanged. Home’s layout is unchanged. New suite `test/e2e_v83.py`; v81 landing assertions were updated for the revert.
+
+
+
 ## cr-v82 — 2026-11-30
 
 - **Faster AI upscale.** The upscaler no longer always runs a full 2× on the whole page (on a 13-inch iPad that could be a hundred tiles and a minute of work). It now only runs when the source is softer than the pixels on screen — pages that are already sharp show a brief “Already sharp” and skip. When it does run, it feeds a downscaled input so the 4× model’s output matches the screen, streams tiles in reading order (visible area first, including in Width), and blends each tile in as it finishes so you see an improvement within a second or two. Neighbors are prefetched only after the page you’re looking at is done. A small percent ring appears near the top bar while a page is processing and hides itself when it’s done. WebGPU is still used when the v80 probe says it’s safe, with wasm SIMD and a single reused session as the fallback. Failures still show a specific “tap to retry” reason, never latch, and Sharpen stays on screen meanwhile. Turns stay smooth. New suite `test/e2e_v82.py`.

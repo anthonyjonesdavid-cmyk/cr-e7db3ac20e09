@@ -1,4 +1,4 @@
-"""cr-v81 suite: Continue Reading covers land on the shelf, and the opening grid does not flicker.
+"""cr-v81 suite (updated for v83): opening-grid flicker fix is kept; the v81 shelf-landing exit is reverted.
 python3 test/e2e_v81.py [webkit]  (server on 127.0.0.1:8823)
 """
 import sys, os, json, time
@@ -13,7 +13,7 @@ def ok(name,cond,extra=''):
 
 def seed_js(n, prog=0, snap_exclude_prog=False, extra_dup=False):
     """n unique issues. The first `prog` are in-progress Continue Reading.
-    If snap_exclude_prog, the splash snapshot omits those so the grid must pull them from the library."""
+    If snap_exclude_prog, the splash snapshot omits those (v83 no longer pins them into a full snapshot)."""
     return f'''async ()=>{{
       const make=(label,r,g,b)=>{{
         const c=document.createElement('canvas'); c.width=120; c.height=182;
@@ -91,7 +91,7 @@ OBS='''()=>new Promise(done=>{
       const stats=a=>({n:a.length, mean:a.length?Math.round(sum(a)*10/a.length)/10:0, max:Math.round(Math.max(0,...a)*10)/10,
         long50:a.filter(d=>d>50).length, over32:a.filter(d=>d>32).length});
       const g=window.__crSplashGrid;
-      let repeats=0, neighbors=0, unique=0, pinHits=0;
+      let repeats=0, neighbors=0, unique=0;
       if(g&&g.keys){
         const flat=g.keys.flat().filter(Boolean); unique=new Set(flat).size; repeats=flat.length-unique;
         const rows=g.rows, cols=g.cols, k=g.keys, wrap=c=>(c%cols+cols)%cols;
@@ -102,13 +102,11 @@ OBS='''()=>new Promise(done=>{
             if(k[rr]&&k[rr][cc]===key) neighbors++;
           }
         }
-        const pins=g.pins||[], ids=(g.ids||[]).flat();
-        pinHits=pins.filter(id=>ids.includes(id)).length;
       }
       done({all:stats(frames), steady:stats(steady), hasAt:Math.round(hasAt), duration:Math.round(now-start),
         longTasks:longTasks.length, maxLong:longTasks.reduce((m,e)=>Math.max(m,e.d),0),
         splashClass:el?el.className:'gone', hasImgs:el?el.querySelectorAll('img').length:0,
-        grid:g?{rows:g.rows,cols:g.cols,cells:g.rows*g.cols,unique,repeats,neighbors,pins:g.pins||[],pinHits}:null,
+        grid:g?{rows:g.rows,cols:g.cols,cells:g.rows*g.cols,unique,repeats,neighbors}:null,
         mut});
       return;
     }
@@ -143,32 +141,52 @@ def luma_of(path):
 
 def midflight_info(pg):
     return pg.evaluate("""()=>{
-      const land=window.__crSplashLand||{};
-      const clones=[...document.querySelectorAll('#splash .splands img')];
-      const now=clones.map(im=>{
-        const r=im.getBoundingClientRect();
-        const id=im.dataset.id;
-        const rec=(land.lands||[]).find(x=>x.id===id)||{};
-        const from=rec.from||{x:r.x,y:r.y,w:r.width,h:r.height};
-        const to=rec.to||from;
-        const path=Math.hypot((to.x-from.x),(to.y-from.y));
-        const moved=Math.hypot((r.x-from.x),(r.y-from.y));
-        const remain=Math.hypot((r.x-to.x),(r.y-to.y));
-        return {id, x:r.x, y:r.y, w:r.width, h:r.height, path, moved, remain, from, to};
-      });
-      const row=document.getElementById('contRow');
-      const hidden=row?[...row.querySelectorAll('.rc.spwait,.rc.spfade')].map(el=>el.dataset.id):[];
-      return {started:!!land.started, done:!!land.done, nSlots:(land.slots||[]).length, nLands:(land.lands||[]).length,
-        nClones:clones.length, clones:now, hidden,
-        splashClass:(document.getElementById('splash')||{}).className||'',
+      const fly=window.__crSplashFly||{};
+      const el=document.getElementById('splash');
+      const tiles=el?[...el.querySelectorAll('.sprow img,.sprow i')].filter(t=>t.style.visibility!=='hidden' && t.style.transform):[];
+      const flying=tiles.map(t=>{
+        const m=(t.style.transform||'').match(/translate3d\\(([\\-\\d.]+)px,\\s*([\\-\\d.]+)px/);
+        const dx=m?+m[1]:0, dy=m?+m[2]:0;
+        return {id:(t.dataset&&t.dataset.id)||'', dist:Math.hypot(dx,dy), rot:(t.style.transform||'').includes('rotate')};
+      }).filter(t=>t.dist>80);
+      return {started:!!fly.started, done:!!fly.done, nTiles:fly.tiles||0, nFlying:flying.length,
+        clones:document.querySelectorAll('#splash .splands img, .splands img').length,
+        splashClass:el?el.className:'gone',
+        fly:!!(el&&el.classList.contains('fly')),
+        reveal:!!(el&&el.classList.contains('reveal')),
         splashOn:document.documentElement.classList.contains('splash-on'),
         landOn:document.documentElement.classList.contains('splash-land')};
+    }""")
+
+def pump_fly(pg, ms=280):
+    pg.evaluate("""ms=>new Promise(res=>{
+      window.__crSplashHide&&window.__crSplashHide(true);
+      const t0=performance.now();
+      (function tick(now){ if(window.__crSplashFly&&window.__crSplashFly.started&&now-t0>=ms) res(true); else requestAnimationFrame(tick); })();
+    })""", ms)
+
+def home_state(pg):
+    return pg.evaluate("""()=>{
+      const row=document.getElementById('contRow');
+      const rcs=row?[...row.querySelectorAll('.rc[data-id]')]:[];
+      return {
+        splash:!!document.getElementById('splash'),
+        splashOn:document.documentElement.classList.contains('splash-on'),
+        homeHidden:document.getElementById('home').classList.contains('hidden'),
+        shelfHidden:document.getElementById('shelf').classList.contains('hidden'),
+        ids:rcs.map(el=>el.dataset.id),
+        bars:rcs.map(el=>({id:el.dataset.id, pl:!!el.querySelector('.pl:not(.none)'), wait:el.classList.contains('spwait'), fade:el.classList.contains('spfade'), opacity:getComputedStyle(el).opacity})),
+        afterVol:!!(row && row.previousElementSibling && row.previousElementSibling.classList.contains('volshelf')),
+        inRows:!!(row && row.parentElement && row.parentElement.classList.contains('rows')),
+        text:(document.getElementById('homeScroll')||{}).innerText||'',
+        covers:document.querySelectorAll('#home img').length,
+        cont:!!row
+      };
     }""")
 
 with sync_playwright() as p:
     b=getattr(p,ENG).launch()
 
-    # ---- Large library, in-progress covers missing from the snapshot ----
     lab='ipad-portrait'
     ctx,pg=new_page(b, 1024, 1366, 2)
     boot(pg); skip_splash(pg)
@@ -180,9 +198,6 @@ with sync_playwright() as p:
     g=after.get('grid') or {}
     print('GRID', json.dumps(g), 'MUT', json.dumps(after.get('mut')), flush=True)
     pins=['seed-0','seed-1','seed-2']
-    ok(f'{lab}: in-progress Continue Reading covers are in the opening grid even when the snapshot was already full',
-       g.get('pinHits')==3 and all(i in (g.get('pins') or []) for i in pins),
-       json.dumps(g))
     ok(f'{lab}: large library fills the grid with no repeats and no identical neighbors',
        g.get('cells',0)>=40 and g.get('unique')==g.get('cells') and g.get('repeats')==0 and g.get('neighbors')==0 and after.get('hasImgs',0)>0,
        json.dumps(g))
@@ -191,12 +206,9 @@ with sync_playwright() as p:
        mut.get('srcStable') is True and mut.get('srcChanges',1)==0 and mut.get('childAdds',1)==0 and mut.get('childRemoves',1)==0 and mut.get('nImgs',0)>0,
        json.dumps(mut))
 
-    # Luma sample of the already-painted intro (reload again, sample between .has and .fly)
-    # The previous evaluate consumed the intro. Reload and sample screenshots.
     ctx.close()
     ctx,pg=new_page(b, 1024, 1366, 2)
-    boot(pg)  # library + snap still in this context? new_page = new context = empty IDB.
-    # Need to re-seed in this new context, then reload for a real intro.
+    boot(pg)
     skip_splash(pg)
     pg.evaluate(seed_js(100, prog=3, snap_exclude_prog=True))
     pg.reload(wait_until='domcontentloaded')
@@ -217,43 +229,22 @@ with sync_playwright() as p:
        len(luma_samples)>=4 and not blank and (not jumps or max(jumps)<25),
        json.dumps({'luma':luma_samples,'jumps':jumps}))
 
-    # Mid-flight landing on iPad portrait. Keep rAF pumping — a plain wait
-    # in headless WebKit will not run CSS transitions.
-    pg.evaluate("""ms=>new Promise(res=>{
-      window.__crSplashHide&&window.__crSplashHide(true);
-      const t0=performance.now();
-      (function tick(now){ if(window.__crSplashLand&&window.__crSplashLand.started&&now-t0>=ms) res(true); else requestAnimationFrame(tick); })();
-    })""", 300)
+    # Mid-flight fly-off (no landing clones). Keep rAF pumping so CSS transitions run.
+    pump_fly(pg, 300)
     mid=midflight_info(pg)
-    shot=os.path.join(SH, 'webkit-v81-land-ipad-portrait.png')
+    shot=os.path.join(SH, 'webkit-v81-fly-ipad-portrait.png')
     pg.screenshot(path=shot, full_page=False)
-    print('MID', json.dumps({k:mid[k] for k in mid if k!='clones'}), 'clones', json.dumps(mid.get('clones')), 'shot', shot, os.path.getsize(shot), flush=True)
-    moved=[c for c in mid.get('clones') or [] if c.get('moved',0)>12]
-    toward=[c for c in mid.get('clones') or [] if c.get('remain',1e9) < c.get('path',0) - 8 or (c.get('path',0)<8 and c.get('moved',0)>=0)]
-    ok(f'{lab}: mid-flight, in-progress covers are gliding toward their Continue Reading slots (or off-screen slots fade in)',
-       mid.get('started') and mid.get('nSlots',0)>=1 and (mid.get('nClones',0)>=1 or len(mid.get('hidden') or [])>=1),
-       json.dumps({'mid':{k:mid[k] for k in mid if k!='clones'},'clones':mid.get('clones')}))
+    print('MID', json.dumps(mid), 'shot', shot, os.path.getsize(shot) if os.path.isfile(shot) else 0, flush=True)
+    ok(f'{lab}: mid-flight, covers fly outward (no shelf-landing clones)',
+       mid.get('started') and mid.get('fly') and mid.get('nFlying',0)>=8 and mid.get('clones',-1)==0 and mid.get('reveal'),
+       json.dumps(mid))
     ok(f'{lab}: mid-flight screenshot was saved', os.path.isfile(shot) and os.path.getsize(shot)>20000, shot)
 
-    pg.wait_for_function("window.__crSplashLand && window.__crSplashLand.done && !document.getElementById('splash')", timeout=4000)
-    home=pg.evaluate("""()=>{
-      const row=document.getElementById('contRow');
-      const rcs=row?[...row.querySelectorAll('.rc[data-id]')]:[];
-      return {
-        splash:!!document.getElementById('splash'),
-        splashOn:document.documentElement.classList.contains('splash-on'),
-        homeHidden:document.getElementById('home').classList.contains('hidden'),
-        shelfHidden:document.getElementById('shelf').classList.contains('hidden'),
-        ids:rcs.map(el=>el.dataset.id),
-        bars:rcs.map(el=>({id:el.dataset.id, pl:!!el.querySelector('.pl:not(.none)'), wait:el.classList.contains('spwait'), fade:el.classList.contains('spfade'), opacity:getComputedStyle(el).opacity})),
-        afterVol:!!(row && row.previousElementSibling && row.previousElementSibling.classList.contains('volshelf')),
-        inRows:!!(row && row.parentElement && row.parentElement.classList.contains('rows')),
-        text:(document.getElementById('homeScroll')||{}).innerText||''
-      };
-    }""")
-    landed=os.path.join(SH, 'webkit-v81-landed-ipad-portrait.png')
+    pg.wait_for_function("window.__crSplashFly && window.__crSplashFly.done && !document.getElementById('splash')", timeout=4000)
+    home=home_state(pg)
+    landed=os.path.join(SH, 'webkit-v81-home-ipad-portrait.png')
     pg.screenshot(path=landed, full_page=False)
-    ok(f'{lab}: after the land, Home is up, Continue Reading shows the in-progress covers with progress bars, and no tile is stuck hidden',
+    ok(f'{lab}: after the fly-off, Home is up, Continue Reading shows the in-progress covers with progress bars, and no tile is stuck hidden',
        (not home['splash'] and not home['splashOn'] and not home['homeHidden'] and not home['shelfHidden']
         and set(pins).issubset(set(home['ids']))
         and all(b['pl'] and not b['wait'] and not b['fade'] and float(b['opacity'])>0.9 for b in home['bars'] if b['id'] in pins)
@@ -261,66 +252,49 @@ with sync_playwright() as p:
        json.dumps(home))
     ctx.close()
 
-    # ---- Many in-progress: some Continue Reading slots start off-screen and fade in ----
+    # ---- Long Continue Reading row: after the fly-off, every slot is visible ----
     ctx,pg=new_page(b, 1024, 1366, 2)
     boot(pg); skip_splash(pg)
     pg.evaluate(seed_js(40, prog=16, snap_exclude_prog=False))
     pg.reload(wait_until='domcontentloaded')
     pg.wait_for_function("document.getElementById('splash') && document.getElementById('splash').classList.contains('has')", timeout=15000)
-    pg.evaluate("window.__crSplashHide&&window.__crSplashHide(true)")
-    pg.wait_for_function("window.__crSplashLand && window.__crSplashLand.started", timeout=4000)
-    pg.wait_for_timeout(200)
-    off=pg.evaluate("""()=>{
-      const land=window.__crSplashLand||{};
-      const slots=land.slots||[];
-      const off=slots.filter(s=>!s.on);
-      const fading=[...document.querySelectorAll('#contRow .rc.spfade')].map(el=>el.dataset.id);
-      return {nSlots:slots.length, nOff:off.length, nLands:(land.lands||[]).length, fading, offIds:off.map(s=>s.id)};
-    }""")
-    print('OFFSCREEN', json.dumps(off), flush=True)
-    ok(f'{lab}: with a long Continue Reading row, off-screen slots fade in instead of gliding from an off-screen grid cell',
-       off.get('nSlots',0)>=8 and off.get('nOff',0)>=1 and off.get('nLands',0)>=1,
-       json.dumps(off))
-    pg.wait_for_function("window.__crSplashLand && window.__crSplashLand.done && !document.getElementById('splash')", timeout=4000)
+    pump_fly(pg, 200)
+    mid=midflight_info(pg)
+    ok(f'{lab}: with a long Continue Reading row, mid-flight is still the outward fly-off (no landing clones)',
+       mid.get('started') and mid.get('fly') and mid.get('clones',-1)==0 and mid.get('nFlying',0)>=8,
+       json.dumps(mid))
+    pg.wait_for_function("window.__crSplashFly && window.__crSplashFly.done && !document.getElementById('splash')", timeout=4000)
     vis=pg.evaluate("""()=>{
       const rcs=[...document.querySelectorAll('#contRow .rc[data-id]')];
       return rcs.map(el=>({id:el.dataset.id, op:parseFloat(getComputedStyle(el).opacity), wait:el.classList.contains('spwait'), fade:el.classList.contains('spfade')}));
     }""")
-    ok(f'{lab}: after the intro, every Continue Reading tile is visible (including ones that faded in)',
+    ok(f'{lab}: after the intro, every Continue Reading tile is visible',
        len(vis)>=8 and all(v['op']>0.9 and not v['wait'] and not v['fade'] for v in vis),
        json.dumps(vis))
     ctx.close()
 
-    # ---- No in-progress: current fly-out, Home appears, no landing clones ----
+    # ---- No in-progress: fly-out, Home appears, no landing clones ----
     ctx,pg=new_page(b, 1024, 1366, 2)
     boot(pg); skip_splash(pg)
     pg.evaluate(seed_js(40, prog=0))
     pg.reload(wait_until='domcontentloaded')
     pg.wait_for_function("document.getElementById('splash') && document.getElementById('splash').classList.contains('has')", timeout=15000)
-    pg.evaluate("window.__crSplashHide&&window.__crSplashHide(true)")
-    pg.wait_for_timeout(200)
-    none=pg.evaluate("""()=>{
-      const land=window.__crSplashLand||{};
-      return {started:!!land.started, nSlots:(land.slots||[]).length, nLands:(land.lands||[]).length,
-        clones:document.querySelectorAll('#splash .splands img').length,
-        fly:(document.getElementById('splash')||{}).classList?.contains('fly')};
-    }""")
+    pump_fly(pg, 200)
+    none=midflight_info(pg)
     ok(f'{lab}: with nothing in progress, covers fly out as before (no landing clones)',
-       none.get('nSlots',-1)==0 and none.get('nLands',-1)==0 and none.get('clones',-1)==0 and none.get('fly') is True,
+       none.get('started') and none.get('fly') is True and none.get('clones',-1)==0 and none.get('nFlying',0)>=8,
        json.dumps(none))
     pg.wait_for_function("!document.getElementById('splash')", timeout=4000)
-    home=pg.evaluate("""()=>({cont:!!document.getElementById('contRow'), splash:!!document.getElementById('splash'),
-      homeHidden:document.getElementById('home').classList.contains('hidden'), covers:document.querySelectorAll('#home img').length})""")
+    home=home_state(pg)
     ok(f'{lab}: with nothing in progress, Home appears normally and has no Continue Reading row',
        not home['splash'] and not home['homeHidden'] and not home['cont'] and home['covers']>0, json.dumps(home))
     ctx.close()
 
-    # ---- Reduced motion skips the land ----
+    # ---- Reduced motion skips the fly and still shows Home ----
     ctx,pg=new_page(b, 1024, 1366, 2, reduced=True)
     boot(pg); skip_splash(pg)
     pg.evaluate(seed_js(40, prog=3))
     pg.reload(wait_until='domcontentloaded')
-    # reduced path may skip fly and just fade out
     pg.wait_for_function("document.documentElement.dataset.ready==='1'", timeout=15000)
     pg.evaluate("window.__crSplashHide&&window.__crSplashHide(true)")
     pg.wait_for_function("!document.getElementById('splash') || document.getElementById('splash').classList.contains('out')", timeout=4000)
@@ -330,44 +304,31 @@ with sync_playwright() as p:
       ids:[...document.querySelectorAll('#contRow .rc[data-id]')].map(el=>el.dataset.id),
       stuck:[...document.querySelectorAll('#contRow .rc')].filter(el=>el.classList.contains('spwait')||parseFloat(getComputedStyle(el).opacity)<0.5).length,
       homeHidden:document.getElementById('home').classList.contains('hidden')})""")
-    ok(f'{lab}: reduced motion skips the land and still shows Continue Reading on Home',
+    ok(f'{lab}: reduced motion skips the fly-off and still shows Continue Reading on Home',
        not rm['splashOn'] and rm['clones']==0 and set(pins).issubset(set(rm['ids'])) and rm['stuck']==0 and not rm['homeHidden'],
        json.dumps(rm))
     ctx.close()
 
-    # ---- Other viewports: land + Home layout holds ----
+    # ---- Other viewports: fly-off + Home layout holds ----
     for name,w,h,dpr in [('ipad-landscape',1366,1024,2),('iphone-portrait',390,844,3),('ipad-splitish',700,1024,2)]:
         ctx,pg=new_page(b, w, h, dpr)
         boot(pg); skip_splash(pg)
         pg.evaluate(seed_js(80, prog=3, snap_exclude_prog=True))
         pg.reload(wait_until='domcontentloaded')
         pg.wait_for_function("document.getElementById('splash') && document.getElementById('splash').classList.contains('has')", timeout=15000)
-        pg.evaluate("""ms=>new Promise(res=>{
-          window.__crSplashHide&&window.__crSplashHide(true);
-          const t0=performance.now();
-          (function tick(now){ if(window.__crSplashLand&&window.__crSplashLand.started&&now-t0>=ms) res(true); else requestAnimationFrame(tick); })();
-        })""", 300)
+        pump_fly(pg, 300)
         mid=midflight_info(pg)
-        shot=os.path.join(SH, f'webkit-v81-land-{name}.png')
+        shot=os.path.join(SH, f'webkit-v81-fly-{name}.png')
         pg.screenshot(path=shot, full_page=False)
-        print(f'MID {name}', json.dumps({k:mid[k] for k in mid if k!='clones'}), 'shot', os.path.getsize(shot) if os.path.isfile(shot) else 0, flush=True)
-        ok(f'{name}: mid-flight, in-progress covers glide toward their slots (or off-screen slots fade in)',
-           mid.get('started') and mid.get('nSlots',0)>=1 and (mid.get('nClones',0)>=1 or len(mid.get('hidden') or [])>=1),
-           json.dumps({k:mid[k] for k in mid if k!='clones'}))
-        pg.wait_for_function("window.__crSplashLand && window.__crSplashLand.done && !document.getElementById('splash')", timeout=4000)
-        home=pg.evaluate("""()=>{
-          const row=document.getElementById('contRow');
-          const rcs=row?[...row.querySelectorAll('.rc[data-id]')]:[];
-          return {splash:!!document.getElementById('splash'), splashOn:document.documentElement.classList.contains('splash-on'),
-            ids:rcs.map(el=>el.dataset.id),
-            bars:rcs.filter(el=>el.querySelector('.pl:not(.none)')).length,
-            afterVol:!!(row && row.previousElementSibling && row.previousElementSibling.classList.contains('volshelf')),
-            inRows:!!(row && row.parentElement && row.parentElement.classList.contains('rows')),
-            homeHidden:document.getElementById('home').classList.contains('hidden')};
-        }""")
-        ok(f'{name}: after the land, Home layout is unchanged (Continue Reading under the spine shelf, with progress bars)',
+        print(f'MID {name}', json.dumps(mid), 'shot', os.path.getsize(shot) if os.path.isfile(shot) else 0, flush=True)
+        ok(f'{name}: mid-flight, covers fly outward (no shelf-landing clones)',
+           mid.get('started') and mid.get('fly') and mid.get('nFlying',0)>=4 and mid.get('clones',-1)==0,
+           json.dumps(mid))
+        pg.wait_for_function("window.__crSplashFly && window.__crSplashFly.done && !document.getElementById('splash')", timeout=4000)
+        home=home_state(pg)
+        ok(f'{name}: after the fly-off, Home layout is unchanged (Continue Reading under the spine shelf, with progress bars)',
            not home['splash'] and not home['splashOn'] and not home['homeHidden']
-           and set(pins).issubset(set(home['ids'])) and home['bars']>=3 and home['inRows'] and home['afterVol'],
+           and set(pins).issubset(set(home['ids'])) and sum(1 for b in home['bars'] if b['pl'])>=3 and home['inRows'] and home['afterVol'],
            json.dumps(home))
         ctx.close()
 
