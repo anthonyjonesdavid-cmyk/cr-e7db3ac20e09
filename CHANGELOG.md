@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v74 — 2026-11-30
+
+- **Page preview while scrubbing.** Dragging the page bar at the bottom of the reader shows a small thumbnail under your finger, floating above the bar and following the thumb (it stays on screen at the edges). The page number sits under the thumbnail, with no other label. Let go and the reader jumps to that page as the preview fades out. The preview is a low-resolution cached thumbnail, built in the background so the drag stays smooth; a placeholder shows until it is ready. It follows Inks (a light line-art look), RTL, Width / 1 page halves, and two-page spreads, and it slides away with the other reader bars. Home is unchanged.
+- New suite `test/e2e_v74.py`.
+
+
 ## cr-v73 — 2026-11-26
 
 - **Smoother Inks strength slider.** The thumb now follows your finger without hitching: dragging only updates a lightweight preview (a crossfade of pre-baked light, mid and dark versions of the page, or a contrast/brightness stand-in until those are ready). The full-quality bake runs after you release, or after a short pause, and is done in a background worker when the iPad supports it, then swapped in without rebuilding the page. The mid setting is still the same look as cr-v71 / cr-v72. Home is unchanged.
