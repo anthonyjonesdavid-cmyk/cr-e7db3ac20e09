@@ -1104,7 +1104,7 @@ function peekScrub(){ scrubbing=true; scrubPeek=true; clearTimeout(R.uiT); clear
 scrub.addEventListener('pointerdown',e=>{ e.stopPropagation(); peekScrub(); });
 scrub.addEventListener('input',()=>{ peekScrub(); });
 scrub.addEventListener('change',()=>{ applyScrub(+scrub.value); fadeBubble(); });
-$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), handle:(ev,close)=>{ const b=ev.target.closest('button[data-up]'); if(!b) return; Upscale.set(b.dataset.up); close(); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
+$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), mount:(row)=>{ const s=row.querySelector('.upseg'); if(s) Upscale.bindSeg(s); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
 let pagesIO=null;
 function openPages(){ const grid=$('#pgrid'), cur=new Set(pagesOf(R.views[R.vi]));
   grid.innerHTML=R.seq.map((i,k)=>`<button data-p="${i}" class="${cur.has(i)?'cur':''}"><div class="th"></div><span>${k+1}</span></button>`).join('');

@@ -832,8 +832,17 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 @keyframes uppulse{50%{opacity:.25}}
 .menu-row{padding:8px 12px 10px;border-top:.5px solid #3a3a3c}
 .menu-row .up-lab{font-size:12px;font-weight:600;color:#aaa;margin:2px 4px 6px}
-.menu-row .upseg{width:100%;display:flex}
-.menu-row .upseg button{flex:1;min-width:0;height:36px;font-size:13px}
+.menu:has(.upseg){min-width:268px}
+/* v79: iOS-style sliding Off / Sharpen / AI control */
+.upseg{position:relative;display:flex;width:100%;box-sizing:border-box;min-height:44px;padding:2px;margin-top:2px;background:var(--el, #3a3a3c);border-radius:10px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
+.sgrp .upseg{background:var(--el2,#2c2c2e)}
+.upseg-pill{position:absolute;top:2px;bottom:2px;left:2px;width:33.333%;border-radius:8px;background:var(--el3,#555);pointer-events:none;z-index:0;will-change:transform;transform:translate3d(0,0,0)}
+.upseg.snapping .upseg-pill{transition:transform .3s cubic-bezier(.22,1.18,.36,1)}
+.upseg.dragging .upseg-pill{transition:none}
+.upseg button{position:relative;z-index:1;flex:1;min-width:0;height:44px;padding:0 4px;border:0;border-radius:8px;background:transparent;color:var(--mut,#aaa);font-size:13px;font-weight:600;line-height:1;touch-action:none;-webkit-user-select:none;user-select:none}
+.upseg button.on,.upseg button[aria-checked="true"]{background:transparent;color:#fff}
+.menu .upseg button{display:flex;align-items:center;justify-content:center;width:auto;height:44px;padding:0 4px;border-bottom:0;text-align:center;justify-content:center}
+.menu .upseg button:last-child{border-bottom:0}
 .pg>canvas.up-in{opacity:0;transition:opacity .28s ease;pointer-events:none;z-index:2}
 .pg>canvas.up-in.on{opacity:1}
 </style>
@@ -1052,7 +1061,7 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 <script>
 // Promise.withResolvers polyfill for older iPadOS (pdf.js 4 uses it)
 if(!Promise.withResolvers){Promise.withResolvers=function(){let a,b;const p=new Promise((r,j)=>{a=r;b=j});return{promise:p,resolve:a,reject:b}}}
-if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=78',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
+if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=79',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
 </script>
   <section id="about" class="hidden" aria-label="About this issue"><header class="rkbar"><div class="tb-row rk-row">
     <button class="icbtn" id="abClose" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
@@ -1874,8 +1883,8 @@ function openMenu(anchor,items,cls){ document.querySelector('.menu')?.remove(); 
   const maxH=innerHeight-2*pad-sab; if(mh>maxH){ m.style.maxHeight=maxH+'px'; m.style.overflowY='auto'; }
   const H=m.offsetHeight; let top=r.bottom+6; if(top+H>innerHeight-pad-sab) top=r.top-6-H; if(top<pad) top=Math.max(pad, innerHeight-pad-sab-H);
   m.style.top=top+'px'; m.style.left=Math.max(pad,Math.min(innerWidth-m.offsetWidth-pad,r.right-m.offsetWidth))+'px';
-  const close=()=>{ m.remove(); document.removeEventListener('pointerdown',out,true); }; const out=e=>{ if(!m.contains(e.target)) close(); };
-  setTimeout(()=>document.addEventListener('pointerdown',out,true),0); m.addEventListener('click',e=>{ const row=e.target.closest('.menu-row'); if(row){ const it=items[+row.dataset.i]; if(it&&it.handle) it.handle(e, close); return; } const b=e.target.closest('button'); if(b){ close(); items[+b.dataset.i].run(); } }); }
+  const close=()=>{ m.remove(); document.removeEventListener('pointerdown',out,true); }; const out=e=>{ if(m.contains(e.target)) return; if(typeof Upscale!=='undefined'&&Upscale.segBusy&&Upscale.segBusy()) return; close(); };
+  setTimeout(()=>document.addEventListener('pointerdown',out,true),0); m.addEventListener('click',e=>{ const row=e.target.closest('.menu-row'); if(row){ if(e.target.closest('.upseg')) return; const it=items[+row.dataset.i]; if(it&&it.handle) it.handle(e, close); return; } const b=e.target.closest('button'); if(b){ close(); items[+b.dataset.i].run(); } }); items.forEach((it,i)=>{ if(it.mount){ const el=m.querySelector('[data-i="'+i+'"]'); if(el) it.mount(el, close); } }); }
 function modal(html,onOpen,cls){ return new Promise(res=>{ const w=document.createElement('div'); w.className='mwrap'; w.innerHTML=`<div class="modal${cls?' '+cls:''}" role="dialog" aria-modal="true">${html}</div>`; document.body.appendChild(w);
   let vals=null; const close=v=>{ if(w._vals) vals=w._vals(); w.remove(); document.removeEventListener('keydown',kd); res({r:v,vals}); };
   const kd=e=>{ if(e.key==='Escape') close(null); }; document.addEventListener('keydown',kd);
@@ -2013,7 +2022,7 @@ async function openSettings(){
       <div class="segctl sturn" id="sTurn" role="radiogroup">${[['swipe','Swipe'],['curl','Paper curl']].map(([v,l])=>`<button type="button" role="radio" data-v="${v}" aria-checked="${store.get('pageTurn','swipe')===v}" class="${store.get('pageTurn','swipe')===v?'on':''}">${l}</button>`).join('')}</div>
       <small>Swipe turns the page over the spine like a real book, showing the back as it goes. Paper curl bends the page from the edge like real comic paper.</small></div>
     <div class="sgrp" style="margin-top:8px"><b>Page sharpness</b>
-      <div class="segctl sturn" id="sUpscale" role="radiogroup">${[['off','Off'],['sharpen','Sharpen'],['ai','AI upscale']].map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${store.get('upscale','off')===v}" class="${store.get('upscale','off')===v?'on':''}">${l}</button>`).join('')}</div>
+      ${Upscale.menuHTML({id:'sUpscale',label:false})}
       <small>Off is the original page. Sharpen crisps line art when a page is shown larger than its source. AI upscale redraws the page at twice the resolution on this device (a one-time download, then it works offline).</small></div>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sBag" ${store.get('bagOpen',true)?'checked':''}><span>Bag-and-board opening<small>When you open an issue, the cover slides out of a collector's bag. A tap skips it.</small></span></label>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sNight" ${store.get('nightShop',false)?'checked':''}><span>Night at the comic shop<small>Spinner rack in a dim shop under a warm lamp; it turns slowly when you leave it alone</small></span></label>
@@ -2033,7 +2042,7 @@ async function openSettings(){
     <div class="note"><b>Home Screen app:</b> on iPad, the Home Screen app has its own storage, separate from Safari's. Add this page to your Home Screen (Share → Add to Home Screen), open it from there, and import your comics inside the Home Screen app.${standalone?'<br><b>✓ You are in the Home Screen app.</b>':'<br>You are currently in the browser.'}</div>
     ${persisted?'':'<button class="btn ghost" id="sPersist" data-r="persist">Request Persistent Storage</button>'}
   </div><div class="mf"><button class="btn" data-r="done">Done</button></div>`,w=>{ w.querySelector('#sNight').addEventListener('change',e=>setNight(e.target.checked)); w.querySelector('#sRows').addEventListener('change',e=>{ store.set('homeRows',e.target.checked); renderShelf(); }); w.querySelector('#sRain').addEventListener('change',e=>setRain(e.target.checked)); w.querySelector('#sAwake').addEventListener('change',e=>{ store.set('keepAwake',e.target.checked); Wake.sync(); }); w.querySelector('#sSingle').addEventListener('change',e=>store.set('singleLandscape',e.target.checked)); w.querySelector('#sPanels').addEventListener('change',e=>store.set('panelView',e.target.checked)); w.querySelector('#sSkipBlack').addEventListener('change',e=>{ store.set('skipBlack',e.target.checked); if(R.comic) dispatchEvent(new CustomEvent('cr-black',{detail:R.comic.id})); }); w.querySelector('#sBag').addEventListener('change',e=>store.set('bagOpen',e.target.checked)); w.querySelector('#sTurn').addEventListener('click',e=>{ const b=e.target.closest('button[data-v]'); if(!b) return; store.set('pageTurn',b.dataset.v); w.querySelectorAll('#sTurn button').forEach(x=>{ const on=x===b; x.classList.toggle('on',on); x.setAttribute('aria-checked',on?'true':'false'); }); });
-    w.querySelector('#sUpscale').addEventListener('click',e=>{ const b=e.target.closest('button[data-up]'); if(!b) return; Upscale.set(b.dataset.up); });
+    Upscale.bindSeg(w.querySelector('#sUpscale'));
     const cur=()=>{ const f=Drive.folder(); w.querySelector('#sFolderCur').innerHTML=`${esc(f.name||'Folder')} · <code>${esc(f.id)}</code>${store.get('driveFolder',null)?'':' (default)'}`; };
     w.querySelector('#sFolderSave').onclick=()=>{ const f=Drive.parseFolderLink(w.querySelector('#sFolder').value); if(!f){ toast("That doesn't look like a Google Drive folder link"); return; }
       Drive.setFolder({...f,name:'Custom folder'}); w.querySelector('#sFolder').value=''; cur(); toast('Drive folder saved'); };
@@ -3587,7 +3596,7 @@ function peekScrub(){ scrubbing=true; scrubPeek=true; clearTimeout(R.uiT); clear
 scrub.addEventListener('pointerdown',e=>{ e.stopPropagation(); peekScrub(); });
 scrub.addEventListener('input',()=>{ peekScrub(); });
 scrub.addEventListener('change',()=>{ applyScrub(+scrub.value); fadeBubble(); });
-$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), handle:(ev,close)=>{ const b=ev.target.closest('button[data-up]'); if(!b) return; Upscale.set(b.dataset.up); close(); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
+$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), mount:(row)=>{ const s=row.querySelector('.upseg'); if(s) Upscale.bindSeg(s); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
 let pagesIO=null;
 function openPages(){ const grid=$('#pgrid'), cur=new Set(pagesOf(R.views[R.vi]));
   grid.innerHTML=R.seq.map((i,k)=>`<button data-p="${i}" class="${cur.has(i)?'cur':''}"><div class="th"></div><span>${k+1}</span></button>`).join('');
@@ -4154,14 +4163,6 @@ const Upscale=(()=>{
     }
   }
 
-  function syncUI(){
-    const m=fallback&&mode==='ai'?'sharpen':mode;
-    document.querySelectorAll('[data-up]').forEach(b=>{
-      const on=b.getAttribute('data-up')===m;
-      b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false');
-    });
-  }
-
   function prefetchAI(){
     if(!wantAI()||!R.comic||!R.doc||paused()) return;
     const vis=new Set();
@@ -4225,13 +4226,191 @@ const Upscale=(()=>{
     return c;
   }
 
-  function menuHTML(){
+  /* ---- iOS-style sliding segmented control (••• menu + Settings) ---- */
+  const SEG_MODES=[['off','Off'],['sharpen','Sharpen'],['ai','AI']];
+  const SEG_N=3, SEG_SNAP_MS=300;
+  const segs=new Set();
+  const segStat={dragging:false, handlerMax:0, lastHandler:0, longTasks:0, live:null, pillX:0, pending:null, commits:0};
+  let segDragCount=0, commitGen=0;
+
+  function segBusy(){ return segDragCount>0; }
+
+  function menuHTML(opts){
+    const o=opts||{};
     const m=mode;
-    const btns=[['off','Off'],['sharpen','Sharpen'],['ai','AI']].map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}">${l}</button>`).join('');
-    return `<div class="up-lab">Page sharpness</div><div class="segctl sturn upseg" role="radiogroup" aria-label="Page sharpness">${btns}</div>`;
+    const lab=o.label===false?'':`<div class="up-lab">Page sharpness</div>`;
+    const id=o.id?` id="${o.id}"`:'';
+    const btns=SEG_MODES.map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}" aria-label="${v==='ai'?'AI upscale':l}">${l}</button>`).join('');
+    return `${lab}<div class="upseg"${id} role="radiogroup" aria-label="Page sharpness" data-mode="${m}"><span class="upseg-pill" aria-hidden="true"></span>${btns}</div>`;
   }
 
-  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
+  function slotW(root){
+    const st=getComputedStyle(root);
+    const pad=parseFloat(st.paddingLeft)||0;
+    const inner=Math.max(0, root.clientWidth-pad- (parseFloat(st.paddingRight)||pad));
+    return {w:inner/SEG_N, pad, inner};
+  }
+  function xForIndex(root,i){ return slotW(root).w*(i<0?0:i>SEG_N-1?SEG_N-1:i); }
+  function xForFinger(root,clientX){
+    const r=root.getBoundingClientRect(), {w,pad}=slotW(root);
+    return Math.max(0, Math.min((SEG_N-1)*w, clientX-r.left-pad-w/2));
+  }
+  function nearestIdxFromX(root,clientX){
+    const r=root.getBoundingClientRect(), {w,pad}=slotW(root);
+    if(w<=0) return 0;
+    const x=clientX-r.left-pad;
+    return Math.max(0, Math.min(SEG_N-1, Math.round((x-w/2)/w)));
+  }
+  function modeIndex(v){ const i=SEG_MODES.findIndex(([k])=>k===v); return i<0?0:i; }
+
+  function paintLabels(root, idx){
+    root.querySelectorAll('[data-up]').forEach((b,i)=>{
+      const on=i===idx;
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-checked',on?'true':'false');
+    });
+    const v=SEG_MODES[idx][0];
+    root.dataset.mode=v;
+    return v;
+  }
+
+  function applyPill(root, x, animate){
+    const pill=root.querySelector('.upseg-pill'); if(!pill) return;
+    const {w}=slotW(root);
+    if(w>0 && Math.abs((+pill.dataset.w||0)-w)>0.5){ pill.style.width=w+'px'; pill.dataset.w=String(w); }
+    root.classList.toggle('snapping', !!animate);
+    pill.style.transform='translate3d('+x+'px,0,0)';
+    pill.dataset.x=String(x);
+    segStat.pillX=x;
+  }
+
+  function placeSeg(root, idx, animate){
+    idx=Math.max(0, Math.min(SEG_N-1, idx|0));
+    paintLabels(root, idx);
+    applyPill(root, xForIndex(root, idx), animate);
+  }
+
+  function layoutSeg(root){
+    if(!root||!root.isConnected) return;
+    const idx=modeIndex(root.dataset.mode||mode);
+    placeSeg(root, idx, false);
+  }
+
+  function commitAfterSnap(v){
+    const gen=++commitGen;
+    const go=()=>{ if(gen!==commitGen) return; segStat.pending=null; segStat.commits++; set(v); };
+    const wait=()=>{
+      if(gen!==commitGen) return;
+      // run after the snap so model load / re-bake can't hitch the animation
+      if(typeof requestAnimationFrame==='function'){
+        requestAnimationFrame(()=>requestAnimationFrame(go));
+      } else setTimeout(go, 0);
+    };
+    segStat.pending=v;
+    setTimeout(wait, SEG_SNAP_MS);
+  }
+
+  function bindSeg(root){
+    if(!root) return null;
+    if(root._upBound){ layoutSeg(root); return root; }
+    root._upBound=true;
+    segs.add(root);
+    layoutSeg(root);
+    if(typeof ResizeObserver==='function'){
+      const ro=new ResizeObserver(()=>{ if(!root.classList.contains('dragging')) layoutSeg(root); });
+      ro.observe(root);
+      root._upRO=ro;
+    }
+
+    let dragging=false, ptr=null, startX=0, startT=0, liveX=0, raf=0, fromIdx=0;
+
+    const tick=()=>{
+      raf=0;
+      if(!dragging) return;
+      applyPill(root, xForFinger(root, liveX), false);
+      const i=nearestIdxFromX(root, liveX);
+      root.querySelectorAll('[data-up]').forEach((b,k)=>b.classList.toggle('on',k===i));
+      segStat.live=SEG_MODES[i][0];
+    };
+
+    const onDown=e=>{
+      if(e.pointerType==='mouse' && e.button!==0) return;
+      e.preventDefault(); e.stopPropagation();
+      dragging=true; segDragCount++; segStat.dragging=true; segStat.live=root.dataset.mode||mode;
+      ptr=e.pointerId; startX=liveX=e.clientX; startT=performance.now();
+      fromIdx=modeIndex(root.dataset.mode||mode);
+      commitGen++;                   // cancel a pending commit if they grabbed it again
+      root.classList.add('dragging'); root.classList.remove('snapping');
+      try{ root.setPointerCapture(e.pointerId); }catch(_){}
+    };
+    const onMove=e=>{
+      const t0=performance.now();
+      if(!dragging||e.pointerId!==ptr) return;
+      e.preventDefault(); e.stopPropagation();
+      liveX=e.clientX;
+      if(!raf) raf=requestAnimationFrame(tick);
+      const dt=performance.now()-t0;
+      segStat.lastHandler=dt;
+      if(dt>segStat.handlerMax) segStat.handlerMax=dt;
+    };
+    const onEnd=e=>{
+      if(!dragging||(e&&e.pointerId!==ptr)) return;
+      if(e){ e.preventDefault(); e.stopPropagation(); }
+      dragging=false; segDragCount=Math.max(0,segDragCount-1); segStat.dragging=segDragCount>0;
+      if(raf){ cancelAnimationFrame(raf); raf=0; }
+      root.classList.remove('dragging');
+      const x=e&&e.clientX!=null?e.clientX:liveX;
+      const moved=Math.abs(x-startX);
+      const dt=performance.now()-startT;
+      let idx;
+      if(moved<10 && dt<400){
+        const t=e&&e.target&&e.target.closest&&e.target.closest('[data-up]');
+        const btns=[...root.querySelectorAll('[data-up]')];
+        idx=t?btns.indexOf(t):nearestIdxFromX(root,x);
+        if(idx<0) idx=fromIdx;
+      } else {
+        idx=nearestIdxFromX(root,x);
+      }
+      const v=SEG_MODES[idx][0];
+      placeSeg(root, idx, true);
+      segStat.live=v;
+      commitAfterSnap(v);
+      try{ if(ptr!=null) root.releasePointerCapture(ptr); }catch(_){}
+      ptr=null;
+    };
+
+    root.addEventListener('pointerdown', onDown);
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerup', onEnd);
+    root.addEventListener('pointercancel', onEnd);
+    root.addEventListener('lostpointercapture', ev=>{ if(dragging&&ev.pointerId===ptr) onEnd(ev); });
+    // don't let a click after a drag fall through to menu / Settings handlers
+    root.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); });
+    requestAnimationFrame(()=>layoutSeg(root));
+    return root;
+  }
+
+  function syncSegs(animate){
+    const idx=modeIndex(mode);
+    segs.forEach(root=>{
+      if(!root.isConnected){ segs.delete(root); return; }
+      placeSeg(root, idx, !!animate);
+    });
+  }
+
+  function syncUI(){
+    const m=fallback&&mode==='ai'?'sharpen':mode;
+    document.querySelectorAll('[data-up]').forEach(b=>{
+      const on=b.getAttribute('data-up')===m;
+      b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false');
+    });
+    document.querySelectorAll('.upseg').forEach(root=>{
+      root.dataset.mode=m;
+      if(!root.classList.contains('dragging')) placeSeg(root, modeIndex(m), false);
+    });
+  }
+
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
 })();
 /* ---------- v40: back-issue bin (Timeline) ---------- */
 // A longbox seen from slightly above: bagged comics stand in a row, tops showing. Swipe riffles them forward (~120ms a card, with momentum);

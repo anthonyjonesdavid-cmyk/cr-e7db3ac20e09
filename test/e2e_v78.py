@@ -263,7 +263,7 @@ with sync_playwright() as p:
          return bs.join(',')==='off,sharpen,ai' && document.querySelector('.menu [data-up="off"]').classList.contains('on');
        }"""))
     pg.click('.menu [data-up="sharpen"]')
-    pg.wait_for_timeout(200)
+    pg.wait_for_timeout(550)
     ok('choosing Sharpen in ••• writes cr.upscale=sharpen', stored_upscale(pg)=='sharpen', stored_upscale(pg))
     ok('Upscale.mode() is sharpen after the click', mode_of(pg)=='sharpen', mode_of(pg))
 

@@ -408,14 +408,6 @@ const Upscale=(()=>{
     }
   }
 
-  function syncUI(){
-    const m=fallback&&mode==='ai'?'sharpen':mode;
-    document.querySelectorAll('[data-up]').forEach(b=>{
-      const on=b.getAttribute('data-up')===m;
-      b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false');
-    });
-  }
-
   function prefetchAI(){
     if(!wantAI()||!R.comic||!R.doc||paused()) return;
     const vis=new Set();
@@ -479,11 +471,189 @@ const Upscale=(()=>{
     return c;
   }
 
-  function menuHTML(){
+  /* ---- iOS-style sliding segmented control (••• menu + Settings) ---- */
+  const SEG_MODES=[['off','Off'],['sharpen','Sharpen'],['ai','AI']];
+  const SEG_N=3, SEG_SNAP_MS=300;
+  const segs=new Set();
+  const segStat={dragging:false, handlerMax:0, lastHandler:0, longTasks:0, live:null, pillX:0, pending:null, commits:0};
+  let segDragCount=0, commitGen=0;
+
+  function segBusy(){ return segDragCount>0; }
+
+  function menuHTML(opts){
+    const o=opts||{};
     const m=mode;
-    const btns=[['off','Off'],['sharpen','Sharpen'],['ai','AI']].map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}">${l}</button>`).join('');
-    return `<div class="up-lab">Page sharpness</div><div class="segctl sturn upseg" role="radiogroup" aria-label="Page sharpness">${btns}</div>`;
+    const lab=o.label===false?'':`<div class="up-lab">Page sharpness</div>`;
+    const id=o.id?` id="${o.id}"`:'';
+    const btns=SEG_MODES.map(([v,l])=>`<button type="button" role="radio" data-up="${v}" aria-checked="${m===v?'true':'false'}" class="${m===v?'on':''}" aria-label="${v==='ai'?'AI upscale':l}">${l}</button>`).join('');
+    return `${lab}<div class="upseg"${id} role="radiogroup" aria-label="Page sharpness" data-mode="${m}"><span class="upseg-pill" aria-hidden="true"></span>${btns}</div>`;
   }
 
-  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
+  function slotW(root){
+    const st=getComputedStyle(root);
+    const pad=parseFloat(st.paddingLeft)||0;
+    const inner=Math.max(0, root.clientWidth-pad- (parseFloat(st.paddingRight)||pad));
+    return {w:inner/SEG_N, pad, inner};
+  }
+  function xForIndex(root,i){ return slotW(root).w*(i<0?0:i>SEG_N-1?SEG_N-1:i); }
+  function xForFinger(root,clientX){
+    const r=root.getBoundingClientRect(), {w,pad}=slotW(root);
+    return Math.max(0, Math.min((SEG_N-1)*w, clientX-r.left-pad-w/2));
+  }
+  function nearestIdxFromX(root,clientX){
+    const r=root.getBoundingClientRect(), {w,pad}=slotW(root);
+    if(w<=0) return 0;
+    const x=clientX-r.left-pad;
+    return Math.max(0, Math.min(SEG_N-1, Math.round((x-w/2)/w)));
+  }
+  function modeIndex(v){ const i=SEG_MODES.findIndex(([k])=>k===v); return i<0?0:i; }
+
+  function paintLabels(root, idx){
+    root.querySelectorAll('[data-up]').forEach((b,i)=>{
+      const on=i===idx;
+      b.classList.toggle('on',on);
+      b.setAttribute('aria-checked',on?'true':'false');
+    });
+    const v=SEG_MODES[idx][0];
+    root.dataset.mode=v;
+    return v;
+  }
+
+  function applyPill(root, x, animate){
+    const pill=root.querySelector('.upseg-pill'); if(!pill) return;
+    const {w}=slotW(root);
+    if(w>0 && Math.abs((+pill.dataset.w||0)-w)>0.5){ pill.style.width=w+'px'; pill.dataset.w=String(w); }
+    root.classList.toggle('snapping', !!animate);
+    pill.style.transform='translate3d('+x+'px,0,0)';
+    pill.dataset.x=String(x);
+    segStat.pillX=x;
+  }
+
+  function placeSeg(root, idx, animate){
+    idx=Math.max(0, Math.min(SEG_N-1, idx|0));
+    paintLabels(root, idx);
+    applyPill(root, xForIndex(root, idx), animate);
+  }
+
+  function layoutSeg(root){
+    if(!root||!root.isConnected) return;
+    const idx=modeIndex(root.dataset.mode||mode);
+    placeSeg(root, idx, false);
+  }
+
+  function commitAfterSnap(v){
+    const gen=++commitGen;
+    const go=()=>{ if(gen!==commitGen) return; segStat.pending=null; segStat.commits++; set(v); };
+    const wait=()=>{
+      if(gen!==commitGen) return;
+      // run after the snap so model load / re-bake can't hitch the animation
+      if(typeof requestAnimationFrame==='function'){
+        requestAnimationFrame(()=>requestAnimationFrame(go));
+      } else setTimeout(go, 0);
+    };
+    segStat.pending=v;
+    setTimeout(wait, SEG_SNAP_MS);
+  }
+
+  function bindSeg(root){
+    if(!root) return null;
+    if(root._upBound){ layoutSeg(root); return root; }
+    root._upBound=true;
+    segs.add(root);
+    layoutSeg(root);
+    if(typeof ResizeObserver==='function'){
+      const ro=new ResizeObserver(()=>{ if(!root.classList.contains('dragging')) layoutSeg(root); });
+      ro.observe(root);
+      root._upRO=ro;
+    }
+
+    let dragging=false, ptr=null, startX=0, startT=0, liveX=0, raf=0, fromIdx=0;
+
+    const tick=()=>{
+      raf=0;
+      if(!dragging) return;
+      applyPill(root, xForFinger(root, liveX), false);
+      const i=nearestIdxFromX(root, liveX);
+      root.querySelectorAll('[data-up]').forEach((b,k)=>b.classList.toggle('on',k===i));
+      segStat.live=SEG_MODES[i][0];
+    };
+
+    const onDown=e=>{
+      if(e.pointerType==='mouse' && e.button!==0) return;
+      e.preventDefault(); e.stopPropagation();
+      dragging=true; segDragCount++; segStat.dragging=true; segStat.live=root.dataset.mode||mode;
+      ptr=e.pointerId; startX=liveX=e.clientX; startT=performance.now();
+      fromIdx=modeIndex(root.dataset.mode||mode);
+      commitGen++;                   // cancel a pending commit if they grabbed it again
+      root.classList.add('dragging'); root.classList.remove('snapping');
+      try{ root.setPointerCapture(e.pointerId); }catch(_){}
+    };
+    const onMove=e=>{
+      const t0=performance.now();
+      if(!dragging||e.pointerId!==ptr) return;
+      e.preventDefault(); e.stopPropagation();
+      liveX=e.clientX;
+      if(!raf) raf=requestAnimationFrame(tick);
+      const dt=performance.now()-t0;
+      segStat.lastHandler=dt;
+      if(dt>segStat.handlerMax) segStat.handlerMax=dt;
+    };
+    const onEnd=e=>{
+      if(!dragging||(e&&e.pointerId!==ptr)) return;
+      if(e){ e.preventDefault(); e.stopPropagation(); }
+      dragging=false; segDragCount=Math.max(0,segDragCount-1); segStat.dragging=segDragCount>0;
+      if(raf){ cancelAnimationFrame(raf); raf=0; }
+      root.classList.remove('dragging');
+      const x=e&&e.clientX!=null?e.clientX:liveX;
+      const moved=Math.abs(x-startX);
+      const dt=performance.now()-startT;
+      let idx;
+      if(moved<10 && dt<400){
+        const t=e&&e.target&&e.target.closest&&e.target.closest('[data-up]');
+        const btns=[...root.querySelectorAll('[data-up]')];
+        idx=t?btns.indexOf(t):nearestIdxFromX(root,x);
+        if(idx<0) idx=fromIdx;
+      } else {
+        idx=nearestIdxFromX(root,x);
+      }
+      const v=SEG_MODES[idx][0];
+      placeSeg(root, idx, true);
+      segStat.live=v;
+      commitAfterSnap(v);
+      try{ if(ptr!=null) root.releasePointerCapture(ptr); }catch(_){}
+      ptr=null;
+    };
+
+    root.addEventListener('pointerdown', onDown);
+    root.addEventListener('pointermove', onMove);
+    root.addEventListener('pointerup', onEnd);
+    root.addEventListener('pointercancel', onEnd);
+    root.addEventListener('lostpointercapture', ev=>{ if(dragging&&ev.pointerId===ptr) onEnd(ev); });
+    // don't let a click after a drag fall through to menu / Settings handlers
+    root.addEventListener('click', e=>{ e.preventDefault(); e.stopPropagation(); });
+    requestAnimationFrame(()=>layoutSeg(root));
+    return root;
+  }
+
+  function syncSegs(animate){
+    const idx=modeIndex(mode);
+    segs.forEach(root=>{
+      if(!root.isConnected){ segs.delete(root); return; }
+      placeSeg(root, idx, !!animate);
+    });
+  }
+
+  function syncUI(){
+    const m=fallback&&mode==='ai'?'sharpen':mode;
+    document.querySelectorAll('[data-up]').forEach(b=>{
+      const on=b.getAttribute('data-up')===m;
+      b.classList.toggle('on',on); b.setAttribute('aria-checked',on?'true':'false');
+    });
+    document.querySelectorAll('.upseg').forEach(root=>{
+      root.dataset.mode=m;
+      if(!root.classList.contains('dragging')) placeSeg(root, modeIndex(m), false);
+    });
+  }
+
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, processCanvas, times, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3'};
 })();

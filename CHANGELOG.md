@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v79 — 2026-11-30
+
+- **The page sharpness control now slides like an iOS segmented control.** In the reader ••• menu and in Settings → Page sharpness, a highlighted pill follows your finger as you drag across Off / Sharpen / AI (transform only, on animation frames), then snaps to the nearest option with a short spring. Tapping an option slides the pill there too. The hit area is 44 px tall, with `touch-action: none`, so the menu, a page swipe, or Settings scroll can't steal the gesture or close the menu mid-drag. The mode is not applied while you're dragging — it commits on release, and any heavy work (loading the AI model, re-baking pages) waits until the snap has finished, so the slide doesn't hitch. Same control in both places. Home is unchanged.
+- New suite `test/e2e_v79.py`.
+
+
 ## cr-v78 — 2026-11-30
 
 - **Page sharpness: Off, Sharpen, and AI upscale.** In the reader, open the ••• menu for a compact Off / Sharpen / AI row, or use the same control in Settings → Page sharpness. The choice is saved on the device as `cr.upscale` and defaults to Off. The top bar stays uncluttered; these are ordinary buttons, not a long-press. Home is unchanged.

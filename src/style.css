@@ -784,7 +784,16 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 @keyframes uppulse{50%{opacity:.25}}
 .menu-row{padding:8px 12px 10px;border-top:.5px solid #3a3a3c}
 .menu-row .up-lab{font-size:12px;font-weight:600;color:#aaa;margin:2px 4px 6px}
-.menu-row .upseg{width:100%;display:flex}
-.menu-row .upseg button{flex:1;min-width:0;height:36px;font-size:13px}
+.menu:has(.upseg){min-width:268px}
+/* v79: iOS-style sliding Off / Sharpen / AI control */
+.upseg{position:relative;display:flex;width:100%;box-sizing:border-box;min-height:44px;padding:2px;margin-top:2px;background:var(--el, #3a3a3c);border-radius:10px;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;overflow:hidden}
+.sgrp .upseg{background:var(--el2,#2c2c2e)}
+.upseg-pill{position:absolute;top:2px;bottom:2px;left:2px;width:33.333%;border-radius:8px;background:var(--el3,#555);pointer-events:none;z-index:0;will-change:transform;transform:translate3d(0,0,0)}
+.upseg.snapping .upseg-pill{transition:transform .3s cubic-bezier(.22,1.18,.36,1)}
+.upseg.dragging .upseg-pill{transition:none}
+.upseg button{position:relative;z-index:1;flex:1;min-width:0;height:44px;padding:0 4px;border:0;border-radius:8px;background:transparent;color:var(--mut,#aaa);font-size:13px;font-weight:600;line-height:1;touch-action:none;-webkit-user-select:none;user-select:none}
+.upseg button.on,.upseg button[aria-checked="true"]{background:transparent;color:#fff}
+.menu .upseg button{display:flex;align-items:center;justify-content:center;width:auto;height:44px;padding:0 4px;border-bottom:0;text-align:center;justify-content:center}
+.menu .upseg button:last-child{border-bottom:0}
 .pg>canvas.up-in{opacity:0;transition:opacity .28s ease;pointer-events:none;z-index:2}
 .pg>canvas.up-in.on{opacity:1}
