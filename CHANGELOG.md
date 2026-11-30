@@ -1,5 +1,12 @@
 # Comic Shelf: change log
 
+## cr-v75 — 2026-11-30
+
+- **Smoother opening cover grid.** The launch panorama (the few seconds of covers at app open) no longer stutters at a few points along the way. Cover thumbnails are decoded first, then the grid starts drifting, using only transform and opacity. Heavy startup work (saving the next launch's thumbnails, cover migration, date backfill, blank-page scan) waits until the animation has finished, and Home is held off-screen from painting until the covers fly out. The look, timing (~5 seconds, then the fly-out) and Home layout are unchanged.
+- **A mix of issues, not the same cover twice in a row.** The grid uses each issue at most once when your library has enough unique covers (shuffled without replacement). The same file, or another file of the same series and issue number, counts as one issue. If there aren't enough unique covers to fill the grid, copies are allowed but never sit next to each other — including diagonally — and are spread as far apart as possible.
+- New suite `test/e2e_v75.py`.
+
+
 ## cr-v74 — 2026-11-30
 
 - **Page preview while scrubbing.** Dragging the page bar at the bottom of the reader shows a small thumbnail under your finger, floating above the bar and following the thumb (it stays on screen at the edges). The page number sits under the thumbnail, with no other label. Let go and the reader jumps to that page as the preview fades out. The preview is a low-resolution cached thumbnail, built in the background so the drag stays smooth; a placeholder shows until it is ready. It follows Inks (a light line-art look), RTL, Width / 1 page halves, and two-page spreads, and it slides away with the other reader bars. Home is unchanged.

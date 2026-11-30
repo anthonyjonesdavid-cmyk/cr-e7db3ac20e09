@@ -672,19 +672,21 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .anchip[data-st=fail] em{position:absolute;inset:0;background:#7a1d1d99}
 .anchip[data-st=make] em{position:absolute;right:4px;bottom:4px;width:10px;height:10px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:anspin .9s linear infinite}
 
-/* v56 launch panorama */
+/* v56/v75 launch panorama: transform/opacity only; drift starts after covers are decoded (.has) */
 #splash{position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;transition:opacity .4s ease;cursor:pointer}
 #splash.out{opacity:0;pointer-events:none}
 #splash.fly{background:transparent;pointer-events:none;transition:background-color .35s ease}
 #splash.fly .spvig{opacity:0;transition:opacity .35s ease}
-#splash.fly .sprow{animation-play-state:paused}
+#splash.fly .sprow{animation-play-state:paused;will-change:auto}
 #splash .spin{transform:rotate(-4deg) scale(1.12);transform-origin:50% 40%}
-#splash .sprow{display:flex;width:max-content;animation:spdrift 80s linear infinite;will-change:transform}
-#splash .sprow img,#splash .sprow i{display:block;flex:none;border-radius:4px;object-fit:cover;box-shadow:0 6px 18px rgba(0,0,0,.6)}
+#splash .sprow{display:flex;width:max-content;animation:spdrift 80s linear infinite}
+#splash:not(.has) .sprow{animation-play-state:paused}
+#splash.has:not(.fly) .sprow{will-change:transform}
+#splash .sprow img,#splash .sprow i{display:block;flex:none;border-radius:4px;object-fit:cover}
 #splash .sprow img{opacity:.78}
 #splash .sprow i{background:#1c1c1e}
-
-#splash .spvig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 30%,rgba(0,0,0,.75) 100%)}
+#splash .spvig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 30%,rgba(0,0,0,.75) 100%);pointer-events:none}
+html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 @keyframes spdrift{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){#splash .sprow{animation:none}}
 

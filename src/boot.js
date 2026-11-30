@@ -8,13 +8,16 @@ function splashDB(){ return new Promise((res,rej)=>{ const r=indexedDB.open('cr-
 const toJpeg=cv=>new Promise(r=>{ try{ cv.toBlob(b=>r(b),'image/jpeg',.6); }catch(e){ r(null); } });
 function decode(blob){ if(window.createImageBitmap) return createImageBitmap(blob).catch(()=>imgOf(blob)); return imgOf(blob); }
 function imgOf(blob){ return new Promise((res,rej)=>{ const u=URL.createObjectURL(blob), im=new Image(); im.onload=()=>{ res(im); setTimeout(()=>URL.revokeObjectURL(u),0); }; im.onerror=()=>{ URL.revokeObjectURL(u); rej(new Error('img')); }; im.src=u; }); }
+function splashKey(c){ const series=((c.series||'').trim()||(typeof seriesGuess==='function'?seriesGuess(c.title||''):'')).toLowerCase();
+  const no=typeof issueNo==='function'?issueNo(c.title):NaN; if(series&&isFinite(no)&&no!==Infinity) return 's:'+series+'#'+no; return 'id:'+c.id; }
 async function saveSplash(){ if(splashBusy||Date.now()-splashSaved<60000) return; splashBusy=true;
-  try{ const pool=comics.filter(c=>c.cover); if(!pool.length) return;
+  try{ const seen=new Set(); const pool=comics.filter(c=>c.cover).filter(c=>{ const k=splashKey(c); if(seen.has(k)) return false; seen.add(k); return true; }); if(!pool.length) return;
   for(let i=pool.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [pool[i],pool[j]]=[pool[j],pool[i]]; }
   const out=[], cv=document.createElement('canvas'); cv.width=120; cv.height=182; const g=cv.getContext('2d');
-  for(const c of pool.slice(0,30)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
+  let n=0; for(const c of pool.slice(0,120)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
       const s=Math.max(120/w,182/h); g.fillStyle='#000'; g.fillRect(0,0,120,182); g.drawImage(bm,(120-w*s)/2,(182-h*s)/2,w*s,h*s); bm.close&&bm.close();
-      const jb=await toJpeg(cv); if(jb) out.push(await jb.arrayBuffer()); }catch(e){ console.warn('splash thumb',e); } }
+      const jb=await toJpeg(cv); if(jb) out.push({id:c.id, series:c.series||'', title:c.title||'', buf:await jb.arrayBuffer()}); }catch(e){ console.warn('splash thumb',e); }
+    if((++n%4)===0) await new Promise(r=>requestAnimationFrame(r)); }
   if(!out.length) return;
   const d=await splashDB(); await new Promise((res,rej)=>{ const t=d.transaction('k','readwrite'); t.objectStore('k').put(out,'thumbs'); t.oncomplete=res; t.onerror=t.onabort=()=>rej(t.error); }); d.close();
   splashSaved=Date.now(); try{ localStorage.removeItem('cr-splash-v1'); }catch(e){} }
@@ -32,5 +35,6 @@ window.__crSaveSplash=saveSplash;
   }catch(e){ console.error(e); try{ launchHome(); }catch(e2){ (window.__crFail||console.error)(e2); return; } }
   document.documentElement.dataset.ready='1';
   if(window.__crSplashHide) requestAnimationFrame(()=>window.__crSplashHide());
-  setTimeout(saveSplash,1000);
+  const afterSplash=fn=>(window.__crSplashDone?window.__crSplashDone:Promise.resolve()).then(fn);
+  afterSplash(()=>setTimeout(saveSplash,400));
 })().catch(e=>(window.__crFail||console.error)(e));

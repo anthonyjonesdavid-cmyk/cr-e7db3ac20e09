@@ -1,43 +1,111 @@
 <body>
-<!-- v58: panorama stays ~5s from launch (tap dismisses early), then covers fly out from center (plain fade if reduced motion). v57 launch panorama: drifting rows of covers. Tiles draw instantly, then fill from the IndexedDB snapshot ('cr-splash'), or straight from the library's covers if no snapshot exists yet -->
+<!-- v75: launch panorama (v58 timing: ~5s, then fly-out). Covers are pre-decoded before the grid starts drifting; heavy startup work waits until it ends. Unique issues are placed without repeats when there are enough, otherwise spread so copies aren't neighbors. -->
 <div id="splash" aria-hidden="true"></div>
 <script>
 (function(){ var el=document.getElementById('splash');
-  var W=innerWidth, H=innerHeight, tw=W<700?84:118, thh=Math.round(tw*1.52), gap=Math.round(tw*.12), rows=Math.ceil(H/(thh+gap))+1, per=Math.ceil(W/(tw+gap))+2, html='';
+  document.documentElement.classList.add('splash-on');
+  var splashEnd, ended=false;
+  window.__crSplashBusy=true;
+  window.__crSplashDone=new Promise(function(res){ splashEnd=res; });
+  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on'); splashEnd(); }
+  var W=innerWidth, H=innerHeight, tw=W<700?84:118, thh=Math.round(tw*1.52), gap=Math.round(tw*.12), rows=Math.ceil(H/(thh+gap))+1, cols=Math.ceil(W/(tw+gap))+2, html='';
   for(var r=0;r<rows;r++){ var t='';
-    for(var j=0;j<per*2;j++) t+='<i data-k="'+(j%per)+'" style="width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px"></i>';
+    for(var j=0;j<cols*2;j++) t+='<i data-k="'+(j%cols)+'" style="width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px"></i>';
     html+='<div class="sprow" style="margin-bottom:'+gap+'px;animation-duration:'+(70+r*13%30)+'s;animation-direction:'+(r%2?'reverse':'normal')+'">'+t+'</div>'; }
   el.innerHTML='<div class="spin" style="margin-top:'+(-Math.round(thh*.35))+'px">'+html+'</div><div class="spvig"></div>';
-  var gone=false, filled=false;
-  function fill(urls){ if(gone||filled||!urls.length) return; filled=true;
-    var rs=el.querySelectorAll('.sprow');
-    for(var r=0;r<rs.length;r++){ var pick=[]; for(var i=0;i<per;i++) pick.push(urls[Math.floor(Math.random()*urls.length)]);
-      var ts=rs[r].children; for(var j=0;j<ts.length;j++){ var im=document.createElement('img'); im.alt=''; im.style.cssText=ts[j].style.cssText; im.src=pick[+ts[j].dataset.k]; rs[r].replaceChild(im,ts[j]); } }
-    el.classList.add('has'); }
-  function blobs(a){ var u=[]; for(var i=0;i<a.length;i++){ var b=a[i]; if(!b) continue; if(!(b instanceof Blob)) b=new Blob([b],{type:'image/jpeg'}); u.push(URL.createObjectURL(b)); } return u; }
-  function fromLibrary(){ try{ var q=indexedDB.open('comic-reader');
-      q.onupgradeneeded=function(e){ try{ e.target.transaction.abort(); }catch(x){} };   // no library yet: never create it here
-      q.onsuccess=function(){ var d=q.result; try{ if(!d.objectStoreNames.contains('comics')){ d.close(); return; }
-          var out=[], cur=d.transaction('comics').objectStore('comics').openCursor();
-          cur.onsuccess=function(){ var c=cur.result; if(c&&out.length<30){ if(c.value&&c.value.cover) out.push(c.value.cover); c.continue(); } else { d.close(); fill(blobs(out)); } };
-        }catch(x){ d.close(); } }; q.onerror=function(){}; }catch(x){} }
-  try{ var old=JSON.parse(localStorage.getItem('cr-splash-v1')||'[]')||[]; if(old.length) fill(old); }catch(e){}
-  if(!filled){ try{ var s=indexedDB.open('cr-splash',1);
+  var gone=false, filled=false, cells=rows*cols;
+  function inum(t){ var s=String(t||''), m=s.match(/#\s*(\d+(?:\.\d+)?)/); if(m) return parseFloat(m[1]);
+    m=s.replace(/[([].*?[)\]]/g,' ').match(/(\d+(?:\.\d+)?)(?!.*\d)/); return m?parseFloat(m[1]):NaN; }
+  function guess(t){ var s=String(t||'').replace(/[([].*?[)\]]/g,' ').replace(/\s+/g,' ').trim();
+    var m=s.match(/^(.*?)[\s,_-]*(?:#|no\.?\s*|issue\s*|vol(?:ume)?\.?\s*|v|ch(?:apter)?\.?\s*|book\s*)?(\d{1,4})(?:\s*of\s*\d+)?$/i);
+    return m&&m[1].trim().length>=2&&/[a-z]/i.test(m[1])?m[1].replace(/[\s,_#-]+$/,'').trim():''; }
+  function keyOf(c){ var series=(c.series||'').trim(); if(!series) series=guess(c.title||''); series=series.toLowerCase();
+    var no=inum(c.title); if(series&&isFinite(no)) return 's:'+series+'#'+no; return 'id:'+(c.id||''); }
+  function unique(list){ var seen=Object.create(null), out=[], i, k; for(i=0;i<list.length;i++){ if(!list[i]) continue; k=list[i].key||(list[i].key=keyOf(list[i])); if(seen[k]) continue; seen[k]=1; out.push(list[i]); } return out; }
+  function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)), x=a[i]; a[i]=a[j]; a[j]=x; } return a; }
+  function asItems(a){ var out=[], i, x; if(!a||!a.length) return out;
+    for(i=0;i<a.length;i++){ x=a[i]; if(!x) continue;
+      if(x.buf||x.buffer) out.push({id:x.id||'', series:x.series||'', title:x.title||'', buf:x.buf||x.buffer});
+      else if(typeof x==='string') out.push({id:'ls-'+i, series:'', title:'', url:x});
+      else out.push({id:'legacy-'+i, series:'', title:'', buf:x}); }
+    return unique(out); }
+  function merge(a,b){ return unique((a||[]).concat(b||[])); }
+  function idx(r,c){ return r*cols+c; }
+  function wrapc(c){ return (c%cols+cols)%cols; }
+  function cheb(r1,c1,r2,c2){ var dc=Math.abs(c1-c2); if(dc>cols-dc) dc=cols-dc; return Math.max(Math.abs(r1-r2),dc); }
+  function place(items){ var u=shuffle(unique(items).slice()), n=cells, grid=new Array(n), keys=new Array(n), i, r, c, b, p, buckets, groups;
+    if(!u.length) return [];
+    if(u.length>=n){ for(i=0;i<n;i++) grid[i]=u[i]; return grid; }
+    // 4 color classes of the king-move grid are independent sets: copies in the same class are never 8-adjacent.
+    if(u.length>=4){ buckets=[[],[],[],[]]; groups=[[],[],[],[]];
+      for(r=0;r<rows;r++) for(c=0;c<cols;c++) buckets[(r%2)*2+(c%2)].push(idx(r,c));
+      for(i=0;i<u.length;i++) groups[i%4].push(u[i]);
+      for(b=0;b<4;b++){ if(!groups[b].length||!buckets[b].length) continue;
+        for(p=0;p<buckets[b].length;p++){ grid[buckets[b][p]]=groups[b][p%groups[b].length]; } }
+      return grid; }
+    // 1–3 unique covers: a proper 8-neighbor coloring is impossible; spread copies as far as possible.
+    function minSame(i,key){ var r0=Math.floor(i/cols), c0=i%cols, best=1e9, j, r1, c1, d;
+      for(j=0;j<n;j++) if(keys[j]===key){ r1=Math.floor(j/cols); c1=j%cols; d=cheb(r0,c0,r1,c1); if(d<best) best=d; } return best===1e9?1e6:best; }
+    function minAny(i){ var r0=Math.floor(i/cols), c0=i%cols, best=1e9, j, r1, c1, d;
+      for(j=0;j<n;j++) if(grid[j]){ r1=Math.floor(j/cols); c1=j%cols; d=cheb(r0,c0,r1,c1); if(d<best) best=d; } return best===1e9?1e6:best; }
+    function neighOk(i,key){ var r0=Math.floor(i/cols), c0=i%cols, dr, dc, rr, cc;
+      for(dr=-1;dr<=1;dr++) for(dc=-1;dc<=1;dc++){ if(!dr&&!dc) continue; rr=r0+dr; if(rr<0||rr>=rows) continue; cc=wrapc(c0+dc); if(keys[idx(rr,cc)]===key) return false; } return true; }
+    function put(item){ var key=item.key, best=-1, bestS=-1, legal=-1, legalS=-1, i, first=true, dist, ok, at;
+      for(i=0;i<n;i++) if(keys[i]===key){ first=false; break; }
+      for(i=0;i<n;i++) if(!grid[i]){ dist=first?minAny(i):minSame(i,key); ok=neighOk(i,key);
+        if(dist>bestS){ bestS=dist; best=i; } if(ok&&dist>legalS){ legalS=dist; legal=i; } }
+      at=legal>=0?legal:best; if(at<0) return; grid[at]=item; keys[at]=key; }
+    if(u.length===2){ for(r=0;r<rows;r++) for(c=0;c<cols;c++){ grid[idx(r,c)]=u[(r+c)%2]; keys[idx(r,c)]=u[(r+c)%2].key; } return grid; }
+    if(u.length===1){ for(i=0;i<n;i++) grid[i]=u[0]; return grid; }
+    var f=[], left=n, maxF=0, round, order;
+    for(i=0;i<u.length;i++){ f[i]=Math.floor(n/u.length); left-=f[i]; } for(i=0;i<left;i++) f[i]++;
+    for(i=0;i<f.length;i++) if(f[i]>maxF) maxF=f[i];
+    for(round=0;round<maxF;round++){ order=[]; for(i=0;i<u.length;i++) if(round<f[i]) order.push(u[i]); shuffle(order); for(i=0;i<order.length;i++) put(order[i]); }
+    return grid; }
+  function rowMajor(grid){ var out=[], r, c, row; for(r=0;r<rows;r++){ row=[]; for(c=0;c<cols;c++) row.push(grid[idx(r,c)]||null); out.push(row); } return out; }
+  function decodeOne(item){ return new Promise(function(res){
+    if(item.url){ go(item.url); return; }
+    var b=item.buf; if(!b){ res(item); return; } if(!(b instanceof Blob)) b=new Blob([b],{type:'image/jpeg'});
+    item.url=URL.createObjectURL(b); go(item.url);
+    function go(u){ var im=new Image(); im.onload=function(){ if(im.decode) im.decode().then(function(){ res(item); }, function(){ res(item); }); else res(item); };
+      im.onerror=function(){ res(item); }; im.src=u; }
+  }); }
+  function paint(grid){ if(out||filled) return; filled=true;
+    var laid=rowMajor(grid), rs=el.querySelectorAll('.sprow'), r, j, ts, item, im;
+    for(r=0;r<rs.length;r++){ ts=rs[r].children; for(j=0;j<ts.length;j++){ item=(laid[r]||[])[j%cols];
+      im=document.createElement('img'); im.alt=''; im.style.cssText=ts[j].style.cssText;
+      if(item&&item.url){ im.src=item.url; im.dataset.key=item.key||''; if(item.id) im.dataset.id=item.id; }
+      rs[r].replaceChild(im,ts[j]); } }
+    el.classList.add('has'); window.__crSplashGrid={rows:rows,cols:cols,keys:(laid||[]).map(function(row){ return row.map(function(it){ return it&&it.key; }); })}; }
+  function prepare(list){ if(out||filled) return; var items=unique(list||[]); if(!items.length) return;
+    Promise.all(items.map(decodeOne)).then(function(){ if(out||filled) return; paint(place(items)); }); }
+  function loadSnap(cb){ try{ var old=JSON.parse(localStorage.getItem('cr-splash-v1')||'[]')||[]; if(old.length){ cb(asItems(old)); return; } }catch(e){}
+    try{ var s=indexedDB.open('cr-splash',1);
       s.onupgradeneeded=function(){ s.result.createObjectStore('k'); };
       s.onsuccess=function(){ var d=s.result; try{ var g=d.transaction('k').objectStore('k').get('thumbs');
-          g.onsuccess=function(){ d.close(); var a=g.result||[]; if(a.length) fill(blobs(a)); else fromLibrary(); }; g.onerror=function(){ d.close(); fromLibrary(); };
-        }catch(x){ d.close(); fromLibrary(); } }; s.onerror=fromLibrary; }catch(e){ fromLibrary(); } }
+          g.onsuccess=function(){ d.close(); cb(asItems(g.result||[])); }; g.onerror=function(){ d.close(); cb([]); };
+        }catch(x){ d.close(); cb([]); } }; s.onerror=function(){ cb([]); }; }catch(e){ cb([]); } }
+  function loadLib(cb){ try{ var q=indexedDB.open('comic-reader');
+      q.onupgradeneeded=function(e){ try{ e.target.transaction.abort(); }catch(x){} };
+      q.onsuccess=function(){ var d=q.result; try{ if(!d.objectStoreNames.contains('comics')){ d.close(); cb([]); return; }
+          var out=[], cur=d.transaction('comics').objectStore('comics').openCursor();
+          cur.onsuccess=function(){ var c=cur.result; if(c){ var v=c.value; if(v&&v.cover) out.push({id:v.id||'', series:v.series||'', title:v.title||'', buf:v.cover}); c.continue(); } else { d.close(); cb(unique(out)); } };
+        }catch(x){ d.close(); cb([]); } }; q.onerror=function(){ cb([]); }; }catch(x){ cb([]); } }
+  loadSnap(function(snap){ if(unique(snap).length>=cells){ prepare(snap); return; }
+    var posted=false, wait=setTimeout(function(){ wait=0; if(!posted&&snap.length){ posted=true; prepare(snap); } },180);
+    loadLib(function(lib){ if(wait) clearTimeout(wait); if(posted||filled||out) return; posted=true; prepare(merge(snap,lib)); }); });
   var hideT=0, out=false;
   window.__crSplashHide=function(now){ if(out||(gone&&!now)) return; gone=true; clearTimeout(hideT); var wait=now?0:Math.max(0,5000-performance.now());
     hideT=setTimeout(function(){ if(out) return; out=true; fly(); },wait); };
   function fly(){ var rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if(rm){ el.classList.add('out'); setTimeout(function(){ el.remove(); },450); return; }
+    if(rm){ finishSplash(); el.classList.add('out'); setTimeout(function(){ el.remove(); },450); return; }
     var cx=innerWidth/2, cy=innerHeight/2, tiles=el.querySelectorAll('.sprow img,.sprow i'), D=Math.hypot(innerWidth,innerHeight);
     Array.prototype.forEach.call(tiles,function(t){ var r=t.getBoundingClientRect(); if(r.right<0||r.left>innerWidth||r.bottom<0||r.top>innerHeight){ t.style.visibility='hidden'; return; }
       var dx=r.left+r.width/2-cx, dy=r.top+r.height/2-cy, d=Math.hypot(dx,dy)||1, k=D/d;
+      t.style.willChange='transform';
       t.style.transition='transform .7s cubic-bezier(.5,0,.75,0) '+Math.round(Math.random()*180)+'ms';
       t.style.transform='translate3d('+(dx*k).toFixed(0)+'px,'+(dy*k).toFixed(0)+'px,0) rotate('+((Math.random()-.5)*60).toFixed(0)+'deg)'; });
-    el.classList.add('fly'); setTimeout(function(){ el.remove(); },950); }
+    el.classList.add('fly'); finishSplash(); setTimeout(function(){ el.remove(); },950); }
   el.addEventListener('pointerdown',function(){ window.__crSplashHide(true); });
   setTimeout(function(){ window.__crSplashHide(true); },15000);   // never trap the screen
 })();
@@ -143,7 +211,7 @@
 <script>
 // Promise.withResolvers polyfill for older iPadOS (pdf.js 4 uses it)
 if(!Promise.withResolvers){Promise.withResolvers=function(){let a,b;const p=new Promise((r,j)=>{a=r;b=j});return{promise:p,resolve:a,reject:b}}}
-if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=74',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
+if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=75',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
 </script>
   <section id="about" class="hidden" aria-label="About this issue"><header class="rkbar"><div class="tb-row rk-row">
     <button class="icbtn" id="abClose" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
