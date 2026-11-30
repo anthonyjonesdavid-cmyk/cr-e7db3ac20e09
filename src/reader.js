@@ -2,14 +2,18 @@
 const readerEl=$('#reader'), stage=$('#stage'), zoomer=$('#zoomer');
 const R={ comic:null, doc:null, n:0, views:[], vh:[], vi:0, spread:false, fold:false, half:false, lastHalf:null, rtl:false, aspects:[], viewEl:null, thumbs:new Map(), gen:0, uiT:0 };
 const Z={s:1,tx:0,ty:0};
-let flip=null, animating=false, anim=null, drag=null, pinch=null, scrubbing=false;
+let flip=null, animating=false, anim=null, drag=null, pinch=null, scrubbing=false, flipBusy=false, goWait=false;
+function isTurning(){ return !!(flip||animating||flipBusy); }
 
 /* ---- bitmap LRU (pixel budget; evicted canvases are zeroed to release memory on iPad) ---- */
 const cache=new Map(); let cachePx=0;
+const pinned=new Set();   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
 function freeEntry(e){ if(!e) return; freeCanvas(e.canvas); if(e.inks){ freeCanvas(e.inks); e.inks=null; e.inksKey=null; } if(e.inksPrev){ for(const k in e.inksPrev) freeCanvas(e.inksPrev[k]); e.inksPrev=null; e.inksPrevKey=null; } }
 function cachePut(k,e){ if(cache.has(k)){ freeEntry(e); return cache.get(k); } cache.set(k,e); cachePx+=e.px;
-  while(cachePx>CACHE_BUDGET&&cache.size>1){ const [ok,oe]=cache.entries().next().value; if(ok===k) break; cache.delete(ok); cachePx-=oe.px; freeEntry(oe); } return e; }
+  while(cachePx>CACHE_BUDGET&&cache.size>1){ let evicted=false;
+    for(const [ok,oe] of cache){ if(ok===k||pinned.has(ok)) continue; cache.delete(ok); cachePx-=oe.px; freeEntry(oe); evicted=true; break; }
+    if(!evicted) break; } return e; }
 function cacheAny(i){ const pre=i+'|'; let best=null; for(const [k,e] of cache) if(k.startsWith(pre)&&(!best||e.px>best.px)) best=e; return best; }
 function cacheClear(){ cache.forEach(e=>freeEntry(e)); cache.clear(); cachePx=0; }
 
@@ -19,8 +23,8 @@ function enqueue(key,kind,page,prio,run){ let j=jobs.get(key); if(j){ if(prio<j.
   j={key,kind,page,prio,run,started:false}; j.promise=new Promise((res,rej)=>{j.resolve=res;j.reject=rej}); j.promise.catch(()=>{}); jobs.set(key,j); pump(); return j.promise; }
 let pumpT=0;
 function pump(){ if(running>=1) return; let best=null; for(const j of jobs.values()) if(!j.started&&(!best||j.prio<best.prio)) best=j; if(!best) return;
-  // keep the fold animation smooth: background renders wait while a page is being turned (visible pages still render)
-  if((flip||animating)&&best.prio>0){ clearTimeout(pumpT); pumpT=setTimeout(pump,90); return; }
+  // v76: no new pdf.js / thumb / Inks work during a turn — neighbours are pre-rendered. Already-started jobs may finish.
+  if(isTurning()){ clearTimeout(pumpT); pumpT=setTimeout(pump,90); return; }
   best.started=true; running++; const gen=R.gen;
   Promise.resolve().then(best.run).then(v=>{ if(gen!==R.gen){ if(v&&v.canvas) freeCanvas(v.canvas); throw {stale:true}; } best.resolve(v); },e=>best.reject(e))
     .catch(e=>best.reject(e)).finally(()=>{ jobs.delete(best.key); running--; pump(); }); }
@@ -95,12 +99,16 @@ const wantHalf=()=>R.fold&&!isLandscape()&&(R.comic.foldPortrait||'half')==='hal
 /* ---- page elements ---- */
 function placeCanvas(cv,w,h,align){ const ar=cv.width/cv.height; let cw=w,ch=w/ar; if(ch>h){ ch=h; cw=h*ar; }
   cv.style.width=cw+'px'; cv.style.height=ch+'px'; cv.style.top=((h-ch)/2)+'px'; cv.style.left=(align==='r'?w-cw:align==='l'?0:(w-cw)/2)+'px'; }
-function halfCopy(ent,half){ const sw=ent.canvas.width, sh=ent.canvas.height, hw=Math.ceil(sw/2), c=document.createElement('canvas'); c.width=hw; c.height=sh;
-  c.getContext('2d',{alpha:false}).drawImage(ent.canvas,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return c; }
-function copyOf(ent){ const c=document.createElement('canvas'); c.width=ent.canvas.width; c.height=ent.canvas.height; c.getContext('2d',{alpha:false}).drawImage(ent.canvas,0,0); return c; }
+function bmpOf(ent){ return ent.canvas||ent; }
+function halfCopy(ent,half){ const src=bmpOf(ent), sw=src.width, sh=src.height, hw=Math.ceil(sw/2), c=document.createElement('canvas'); c.width=hw; c.height=sh;
+  c.getContext('2d',{alpha:false}).drawImage(src,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return c; }
+function copyOf(ent){ const src=bmpOf(ent), c=document.createElement('canvas'); c.width=src.width; c.height=src.height; c.getContext('2d',{alpha:false}).drawImage(src,0,0); return c; }
+// v76: if the cache bitmap is not already in the DOM, use it directly — a full copy of a 2-up retina page is expensive
+function adoptCanvas(ent){ const src=bmpOf(ent); if(src&&!src.isConnected) return src; return copyOf(ent); }
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
 function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:align}); if(half) d.dataset.half=half; else delete d.dataset.half; const fw=half?w*2:w;
-  const show=ent=>{ d.classList.remove('loading'); d.querySelectorAll('canvas,.phn').forEach(x=>x.remove()); const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):copyOf(src); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
+  const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')&&!d.dataset.interim) return;
+    d.classList.remove('loading'); d.querySelectorAll('canvas,.phn').forEach(x=>x.remove()); const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
   const e=cacheGet(keyFor(i,fw,h)); if(e){ show(e); return; }
   const any=cacheAny(i); if(any){ show(any); d.dataset.interim='1'; }
   else { d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i+1; d.prepend(ph); }
@@ -122,9 +130,15 @@ function renderView(){
   zoomer.replaceChildren(view); R.viewEl=view; Z.s=1; Z.tx=0; Z.ty=0; applyZoom(false);
   updateChrome(); prefetch(); saveSoon(); panelsAfterRender();
 }
-function prefetch(){ const want=new Set(pagesOf(R.views[R.vi]));
+function pinAround(){ pinned.clear();
+  [-2,-1,0,1,2].forEach(d=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv);
+    visualPages(v).forEach((p,j)=>{ if(p==null) return; pinned.add(keyFor(p,hv?g[j].w*2:g[j].w,g[j].h)); }); }); }
+function warmEnt(ent,cssW){ if(!ent||!Inks.want()||Inks._drag||isTurning()) return; try{ inksOf(ent,cssW); }catch(e){} }
+function destReady(t){ if(t==null||t<0||t>=R.views.length) return true; const v=R.views[t], hv=halfOf(t), g=geom(v,hv);
+  return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e) return false; if(Inks.want()&&!e.inks){ warmEnt(e,w); return !!e.inks; } return true; }); }
+function prefetch(){ pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
   [1,-1,2,-2].forEach((d,k)=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv), vis=visualPages(v);
-    vis.forEach((p,j)=>{ if(p==null) return; want.add(p); requestPage(p,hv?g[j].w*2:g[j].w,g[j].h,1+k).catch(()=>{}); }); });   // adjacent halves share their sheet's render
+    vis.forEach((p,j)=>{ if(p==null) return; want.add(p); const w=hv?g[j].w*2:g[j].w, h=g[j].h; requestPage(p,w,h,1+k).then(ent=>warmEnt(ent,w)).catch(()=>{}); }); });   // adjacent halves share their sheet's render
   dropJobs(j=>(j.kind==='page'&&!want.has(j.page))||j.kind==='hi'); }
 function updateChrome(){ let ps=pagesOf(R.views[R.vi]).filter(p=>p<R.n); if(!ps.length) ps=[R.n-1]; let a=ordOf(ps[0])+1, b=ordOf(ps[ps.length-1])+1, N=R.seq.length;
   if(R.half){ N=R.views.length-1; a=b=Math.min(R.vi+1,N); }   // the end card isn't counted   // portrait half pages: counter + scrubber count halves
@@ -607,6 +621,19 @@ function rasterFace(el,w,h){
   el.querySelectorAll('canvas').forEach(src=>{ const o=off(src); blit(src,o.l,o.t,parseFloat(src.style.width),parseFloat(src.style.height)); });
   return c;
 }
+// v76: pre-blur the curl shadow once so the animation can change only transform and opacity
+function makeCastTex(cssW,cssH){
+  const dpr=window.devicePixelRatio||1, pad=8;
+  const w=Math.max(1,Math.round((cssW+pad*2)*dpr)), h=Math.max(1,Math.round((cssH+pad*2)*dpr));
+  const src=document.createElement('canvas'); src.width=w; src.height=h;
+  const x=src.getContext('2d'); const g=x.createLinearGradient(pad*dpr,0,(cssW+pad)*dpr,0);
+  g.addColorStop(0,'rgba(0,0,0,.36)'); g.addColorStop(1,'rgba(0,0,0,0)');
+  x.fillStyle=g; x.fillRect(pad*dpr,pad*dpr,Math.max(1,cssW*dpr),Math.max(1,cssH*dpr));
+  const out=document.createElement('canvas'); out.width=w; out.height=h;
+  const o=out.getContext('2d'); o.filter='blur(7px)'; o.drawImage(src,0,0); o.filter='none';
+  Object.assign(out.style,{position:'absolute',left:(-pad)+'px',top:(-pad)+'px',width:(cssW+pad*2)+'px',height:(cssH+pad*2)+'px',pointerEvents:'none'});
+  out.classList.add('inks-baked'); return out;
+}
 
 
 /* ---- v61 peel geometry (pure; shared by startCurl and the test harness) ----
@@ -634,6 +661,7 @@ const polyCss=poly=>poly.length<3?'polygon(0px 0px,0px 0px,0px 0px)':'polygon('+
 function startCurl(vdir){
   if(rotOn()){ R.rot=null; renderView(); }
   const fwd=R.rtl?vdir>0:vdir<0, t=R.vi+(fwd?1:-1); if(fwd&&t>=R.views.length&&R.next){ openNext(); return false; } if(t<0||t>=R.views.length) return false;
+  flipBusy=true;
   dropLanding(); const cv=R.views[R.vi], tv=R.views[t], W=stage.clientWidth;
   { const th=halfOf(t), gt=geom(tv,th); visualPages(tv).forEach((p,j)=>{ if(p!=null) requestPage(p,th?gt[j].w*2:gt[j].w,gt[j].h,0).catch(()=>{}); }); }
   const wrap=document.createElement('div'); wrap.className='flip curl';
@@ -673,10 +701,10 @@ function startCurl(vdir){
   const root=document.createElement('div'); root.className='curl-root';
   Object.assign(root.style,{left:frontR.x+'px',top:frontR.y+'px',width:fw+'px',height:fh+'px'});
   const rem=document.createElement('div'); rem.className='curl-rem';
-  const remImg=document.createElement('img'); remImg.alt=''; remImg.draggable=false; rem.append(remImg);
+  const remImg=document.createElement('canvas'); remImg.className='inks-baked'; rem.append(remImg);
   const cast=document.createElement('div'); cast.className='curl-cast2';
   const flap=document.createElement('div'); flap.className='curl-flap';
-  const flapImg=document.createElement('img'); flapImg.alt=''; flapImg.draggable=false;
+  const flapImg=document.createElement('canvas'); flapImg.className='inks-baked';
   const fshade=document.createElement('div'); fshade.className='curl-fshade';
   flap.append(flapImg,fshade); root.append(rem,cast,flap); wrap.append(root);
   stage.appendChild(wrap);
@@ -685,25 +713,30 @@ function startCurl(vdir){
   const versoOf=fr=>{ const c=document.createElement('canvas'); c.width=fr.width; c.height=fr.height;
     const x=c.getContext('2d',{alpha:false}); x.fillStyle='#f3eee4'; x.fillRect(0,0,c.width,c.height);
     x.save(); x.globalAlpha=.1; x.translate(c.width,0); x.scale(-1,1); x.drawImage(fr,0,0); x.restore(); return c; };
-  const mirrorOf=c=>{ const m=document.createElement('canvas'); m.width=c.width; m.height=c.height;
-    const x=m.getContext('2d',{alpha:false}); x.translate(c.width,0); x.scale(-1,1); x.drawImage(c,0,0); return m; };
-  const setTex=(im,url)=>{ if(im.getAttribute('src')!==url) im.src=url; };
+  const blitTex=(cv,src)=>{ if(!src) return; if(cv.width!==src.width||cv.height!==src.height){ cv.width=src.width; cv.height=src.height; } cv.getContext('2d',{alpha:false}).drawImage(src,0,0); };
   const paint=()=>{ const fr=rasterFace(front,fw,fh), br=hasBack?rasterFace(back,fw,fh):versoOf(fr);
-    setTex(remImg,fr.toDataURL('image/png'));
+    blitTex(remImg,fr);
     // The flap reaches the screen through a reflection (det -1), so its texture is pre-mirrored: at a full
     // turn the incoming page then reads correctly in the far slot, and a single page's verso shows its own
     // content's ghost at the same paper point. (The old strip build reached this same mapping by offsetting
     // each strip's back texture from its right edge, fw - s._right.)
-    setTex(flapImg,mirrorOf(br).toDataURL('image/png')); };
+    if(flapImg.width!==br.width||flapImg.height!==br.height){ flapImg.width=br.width; flapImg.height=br.height; }
+    const fx=flapImg.getContext('2d',{alpha:false}); fx.setTransform(-1,0,0,1,br.width,0); fx.drawImage(br,0,0); fx.setTransform(1,0,0,1,0,0); };
+  const texReady=()=>!!(front&&front.querySelector('canvas')&&(!hasBack||(back&&back.querySelector('canvas'))));
+  let texWasReady=texReady();
   paint();
-  const mo=new MutationObserver(()=>{ if(flip&&flip.curl) paint(); });
-  setTimeout(()=>{ if(flip&&flip.curl) paint(); },40);
+  // v76: do not re-raster mid-turn (that used to PNG-encode two full pages). One late paint is allowed if the faces were still empty.
+  const mo=new MutationObserver(()=>{ if(!(flip&&flip.curl)) return; if(texWasReady&&isTurning()&&remImg.width>1) return; if(texReady()){ texWasReady=true; paint(); } });
+  if(!texWasReady) setTimeout(()=>{ if(flip&&flip.curl&&!texWasReady){ paint(); if(texReady()) texWasReady=true; } },40);
   mo.observe(front,{childList:true,subtree:true}); if(back) mo.observe(back,{childList:true,subtree:true});
   // live drag point: the grab height locks at the first move; the finger's current height tilts the fold
   let grabY=null, heldY=null;
   const onPtr=e=>{ const y=stagePt(e).y-frontR.y; if(grabY===null) grabY=clamp(y,0,fh); heldY=y; };
   stage.addEventListener('pointermove',onPtr,true);
   const stripLen=Math.ceil(2*Math.hypot(fw,fh));
+  fshade.style.width=Math.round(fw*.6)+'px'; fshade.style.height=stripLen+'px';
+  cast.style.width=Math.round(fw*.34)+'px'; cast.style.height=stripLen+'px';
+  const castTex=makeCastTex(Math.round(fw*.34),stripLen); cast.append(castTex);
   const track=travel=>{ const prog=clamp(travel/(2*fw),0,1); return (single&&!fwd)?1-prog:prog; };
   flip={vdir,fwd,t,wrap,p:-1,track,curl:true,paint,mode:'curl-'+(fold?'fold':single?(R.half?'half':'single'):'spread'),setP(p){ p=clamp(p,0,1); this.p=p;
     if(R.viewEl){ if(keepView){ const pgs=[...R.viewEl.querySelectorAll('.pg')]; const hide=fromRight?pgs[1]:pgs[0]; if(hide) hide.style.visibility='hidden'; }
@@ -719,10 +752,8 @@ function startCurl(vdir){
       flap.style.visibility='visible';
       flap.style.clipPath=polyCss(geo.turned);
       flap.style.transform=`matrix(${geo.matrix.map(v=>+v.toFixed(4)).join(',')})`;
-      fshade.style.width=Math.round(fw*.6)+'px'; fshade.style.height=stripLen+'px';
       fshade.style.opacity=String(clamp(Math.min(prog,1-prog)/.12,0,1));   // bend shading lives mid-turn only: at rest the landed page must match the settled view exactly
       fshade.style.transform=`translate(${geo.mx.toFixed(1)}px,${geo.my.toFixed(1)}px) rotate(${Math.atan2(-geo.ny,-geo.nx).toFixed(4)}rad) translate(0,${-stripLen/2}px)`;
-      cast.style.width=Math.round(fw*.34)+'px'; cast.style.height=stripLen+'px';
       cast.style.opacity=String(Math.min(.85,Math.sin(Math.min(1,prog)*Math.PI)*1.1));
       cast.style.transform=`translate(${geo.mx.toFixed(1)}px,${geo.my.toFixed(1)}px) rotate(${Math.atan2(geo.ny,geo.nx).toFixed(4)}rad) translate(0,${-stripLen/2}px)`;
     }
@@ -746,11 +777,13 @@ function halfFace(i,full,half,extra){
   const dpr=window.devicePixelRatio||1, snap=v=>Math.round(v*dpr)/dpr, sp=snap(full.x+full.w/2), O=0;   // all faces meet exactly at the snapped spine (an overlap strip would show the other half's spine shading)
   const r=half==='R'?{x:sp-O,y:full.y,w:full.x+full.w-(sp-O),h:full.h}:{x:full.x,y:full.y,w:sp+O-full.x,h:full.h};
   const d=document.createElement('div'); d.className='face half'+(extra?' '+extra:''); d.style.width=r.w+'px'; d.style.height=r.h+'px'; d._r=r; d.dataset.p=i; d.dataset.half=half;
-  const show=ent=>{ d.classList.remove('loading'); d.querySelectorAll('canvas').forEach(x=>x.remove());
-    const sw=ent.canvas.width, sh=ent.canvas.height, ar=sw/sh; let cw=full.w,ch=full.w/ar; if(ch>full.h){ ch=full.h; cw=full.h*ar; }
+  const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')) return;
+    d.classList.remove('loading'); d.querySelectorAll('canvas').forEach(x=>x.remove());
+    const src=Inks.want()?inksOf(ent,full.w):ent, bmp=bmpOf(src), sw=bmp.width, sh=bmp.height, ar=sw/sh; let cw=full.w,ch=full.w/ar; if(ch>full.h){ ch=full.h; cw=full.h*ar; }
     const ix=full.x+(full.w-cw)/2, k=sw/cw;                               // sheet image's left edge (page coords) and source px per CSS px
     const x0=Math.max(0,Math.floor((r.x-ix)*k)), x1=Math.min(sw,Math.ceil((r.x+r.w-ix)*k)); if(x1<=x0) return;
-    const c=document.createElement('canvas'); c.width=x1-x0; c.height=sh; c.getContext('2d',{alpha:false}).drawImage(ent.canvas,x0,0,x1-x0,sh,0,0,x1-x0,sh);
+    const c=document.createElement('canvas'); c.width=x1-x0; c.height=sh; c.getContext('2d',{alpha:false}).drawImage(bmp,x0,0,x1-x0,sh,0,0,x1-x0,sh);
+    if(Inks.want()) c.classList.add('inks-baked');
     c.style.width=((x1-x0)/k)+'px'; c.style.height=ch+'px'; c.style.top=((full.h-ch)/2)+'px'; c.style.left=(ix+x0/k-r.x)+'px'; d.prepend(c); };
   if(i==null) d.classList.add('blank');
   else { const e=cacheGet(keyFor(i,full.w,full.h)); if(e) show(e); else { const any=cacheAny(i); if(any) show(any); else d.classList.add('loading'); requestPage(i,full.w,full.h,0).then(ent=>{ if(d.isConnected) show(ent); }).catch(()=>{}); } }
@@ -763,6 +796,7 @@ function startFlip(vdir){
   if(useCurl()) return startCurl(vdir);
   if(rotOn()){ R.rot=null; renderView(); }   // a turn starts from the upright spread
   const fwd=R.rtl?vdir>0:vdir<0, t=R.vi+(fwd?1:-1); if(fwd&&t>=R.views.length&&R.next){ openNext(); return false; } if(t<0||t>=R.views.length) return false;
+  flipBusy=true;
   dropLanding(); const cv=R.views[R.vi], tv=R.views[t], W=stage.clientWidth;
   { const th=halfOf(t), gt=geom(tv,th); visualPages(tv).forEach((p,j)=>{ if(p!=null) requestPage(p,th?gt[j].w*2:gt[j].w,gt[j].h,0).catch(()=>{}); }); }   // destination at top priority
   const wrap=document.createElement('div'); wrap.className='flip';
@@ -805,7 +839,6 @@ function startFlip(vdir){
   place(flipper,frontR); flipper.append(front,back); wrap.append(flipper);
   wrap.style.perspective=Math.round(Math.max(1600,W*2.4))+'px'; wrap.style.perspectiveOrigin=`${spine}px 50%`;
   const gl=document.createElement('div'); gl.className='shade'; gl.style.background='linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.28) 50%,rgba(255,255,255,0))'; front.appendChild(gl);
-  front.style.boxShadow=back.style.boxShadow='0 0 26px rgba(0,0,0,.5)';
   stage.appendChild(wrap); R.viewEl.style.visibility='hidden';
   // finger tracking: keep the sheet's free edge under the finger (edge x = w*cos(angle))
   const fw=frontR.w, k=single?1.15:1;
@@ -824,9 +857,9 @@ let landing=null;   // overlay kept on screen until the settled view below it ha
 function dropLanding(){ if(!landing) return; cancelAnimationFrame(landing.raf); clearTimeout(landing.to); landing.wrap.remove(); landing=null; }
 function finishFlip(complete){ if(!flip) return; const f=flip; flip=null;
   if(R.viewEl){ R.viewEl.style.visibility=''; R.viewEl.querySelectorAll('.pg').forEach(el=>{ el.style.visibility=''; }); }
-  if(!complete){ f.wrap.remove(); return; }
+  if(!complete){ f.wrap.remove(); flipBusy=false; pump(); return; }
   hideUI();   // v64: a completed turn (swipe, curl, or edge tap) slides the bars away
-  dropLanding(); R.vi=f.t; renderView(); const view=R.viewEl, L=landing={wrap:f.wrap,raf:0,to:0};
+  dropLanding(); R.vi=f.t; renderView(); flipBusy=false; pump(); const view=R.viewEl, L=landing={wrap:f.wrap,raf:0,to:0};
   const painted=()=>!view.querySelector('.pg.loading');
   const swap=()=>{ if(landing!==L) return; let n=0; const tick=()=>{ if(landing!==L) return; if(++n<2){ L.raf=requestAnimationFrame(tick); return; } dropLanding(); };   // 2 frames: let WebKit composite the new canvases first
     L.raf=requestAnimationFrame(tick); };
@@ -837,9 +870,12 @@ function animateP(from,to,dur,ease,done){ animating=true; const t0=performance.n
   const step=now=>{ if(over) return; if(!flip){ over=true; anim=null; animating=false; return; } const k=Math.min(1,Math.max(0,(now-t0)/dur)); flip.setP(from+(to-from)*ease(k)); if(k<1) raf=requestAnimationFrame(step); else end(); };
   anim={end}; raf=requestAnimationFrame(step); }
 const fastForward=()=>{ if(anim) anim.end(); };
-function cancelFlipNow(){ if(anim) anim.end(); if(flip) finishFlip(false); dropLanding(); animating=false; drag=null; }
-function go(vdir,dur=620){ if(!R.doc||Z.s>1.01||Fit.on) return; if(animating) fastForward(); if(flip) return;
-  if(startFlip(vdir)) animateP(0,1,dur,easeInOut,()=>finishFlip(true)); else bounce(vdir); }
+function cancelFlipNow(){ goWait=false; if(anim) anim.end(); if(flip) finishFlip(false); dropLanding(); animating=false; flipBusy=false; drag=null; }
+function go(vdir,dur=620){ if(!R.doc||Z.s>1.01||Fit.on) return; if(animating) fastForward(); if(flip||goWait) return;
+  const kick=()=>{ goWait=false; if(flip||animating) return; if(startFlip(vdir)) animateP(0,1,dur,easeInOut,()=>finishFlip(true)); else bounce(vdir); };
+  const t=R.vi+((R.rtl?vdir>0:vdir<0)?1:-1);
+  if(destReady(t)) kick();
+  else { goWait=true; prefetch(); const t0=performance.now(); const wait=()=>{ if(!goWait) return; if(destReady(t)||performance.now()-t0>220) kick(); else requestAnimationFrame(wait); }; requestAnimationFrame(wait); } }
 function bounce(vdir){ if(!R.viewEl||!R.viewEl.animate) return; R.viewEl.animate([{transform:'none'},{transform:`translateX(${vdir*14}px)`},{transform:'none'}],{duration:300,easing:'ease-out'}); }
 function jumpTo(p){ if(Fit.on){ Fit.goTo(p); return; } cancelFlipNow(); R.vi=clamp(viewOfPage(p),0,R.views.length-1); renderView(); }
 function jumpToView(k){ if(Fit.on){ const v=R.views[k], ps=pagesOf(v||[]); Fit.goTo(ps.length?ps[0]:0); return; } cancelFlipNow(); R.vi=clamp(k,0,R.views.length-1); renderView(); }

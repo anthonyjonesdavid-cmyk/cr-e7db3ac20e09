@@ -178,8 +178,8 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .flip{position:absolute;inset:0;z-index:6;pointer-events:none}
 .face{position:absolute;overflow:hidden}
 .face .shade{position:absolute;inset:0;opacity:0;pointer-events:none;z-index:3}
-.flipper{position:absolute;will-change:transform;z-index:5}
-.flipper>.face{left:0;top:0;width:100%;height:100%}
+.flipper{position:absolute;will-change:transform;z-index:5;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.flipper>.face{left:0;top:0;width:100%;height:100%;-webkit-backface-visibility:hidden;backface-visibility:hidden;box-shadow:none}
 .flipper>.face.back{transform:rotateY(180deg)}
 .rbar{position:absolute;left:0;right:0;z-index:20;background:#000;transition:transform .2s ease,visibility .2s}
 .rbar.top{top:0;padding:var(--sat) max(6px,var(--sar)) 0 max(6px,var(--sal));border-bottom:.5px solid var(--sep)}
@@ -714,12 +714,14 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 /* ---------- v59 paper curl (v61: Apple Books-style peel) ---------- */
 .flip.curl{pointer-events:none}
 .curl-root{position:absolute}
-.curl-rem{position:absolute;inset:0;overflow:hidden}
-.curl-rem img,.curl-flap img{position:absolute;left:0;top:0;width:100%;height:100%;display:block;max-width:none;background:#fff;pointer-events:none}
+.curl-rem{position:absolute;inset:0;overflow:hidden;will-change:clip-path}
+.curl-rem img,.curl-flap img,.curl-rem canvas,.curl-flap canvas{position:absolute;left:0;top:0;width:100%;height:100%;display:block;max-width:none;background:#fff;pointer-events:none}
 .curl-flap{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;will-change:transform,clip-path}
-.curl-fshade{position:absolute;left:0;top:0;pointer-events:none;background:linear-gradient(90deg,rgba(255,255,255,.20) 0,rgba(0,0,0,.34) 10%,rgba(0,0,0,.14) 52%,rgba(0,0,0,0) 100%)}
-.curl-cast2{position:absolute;left:0;top:0;pointer-events:none;filter:blur(7px);background:linear-gradient(90deg,rgba(0,0,0,.36),rgba(0,0,0,0))}
+.curl-fshade{position:absolute;left:0;top:0;pointer-events:none;will-change:transform,opacity;background:linear-gradient(90deg,rgba(255,255,255,.20) 0,rgba(0,0,0,.34) 10%,rgba(0,0,0,.14) 52%,rgba(0,0,0,0) 100%)}
+.curl-cast2{position:absolute;left:0;top:0;pointer-events:none;will-change:transform,opacity;overflow:hidden;background:transparent}
 .curl-src{pointer-events:none}
+/* v76: curl textures are already inked when needed; don't re-filter them mid-turn */
+#reader.inks #stage .curl-rem canvas,#reader.inks #stage .curl-flap canvas,#reader.inks #stage .curl-rem img,#reader.inks #stage .curl-flap img,#reader.inks #stage .curl-cast2 canvas{filter:none}
 
 /* Settings: page-turn segment stays a 40px target */
 .sgrp .segctl.sturn{display:flex;width:100%;justify-self:stretch;margin-top:2px}

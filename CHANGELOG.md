@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v76 — 2026-11-30
+
+- **Smoother page turns in two-page view.** Turning a page in landscape 2-up no longer lags mid-animation, in either Swipe or Paper curl, with Inks on or off. The previous and next spreads are drawn and decoded ahead of time (and Inks is baked on them when it's on), so the turn itself isn't spending time rendering the next pages. The animation only changes transform and opacity on composited layers — Paper curl keeps the same peel and shading, but it no longer encodes huge PNG textures in the middle of the turn, and the curl's blur is pre-drawn once. Non-urgent work (background page renders, scrub thumbnails, Inks anchor work) waits until the turn has finished. Timing and the look of single-page and Width views are unchanged. Home is unchanged.
+- New suite `test/e2e_v76.py`.
+
+
 ## cr-v75 — 2026-11-30
 
 - **Smoother opening cover grid.** The launch panorama (the few seconds of covers at app open) no longer stutters at a few points along the way. Cover thumbnails are decoded first, then the grid starts drifting, using only transform and opacity. Heavy startup work (saving the next launch's thumbnails, cover migration, date backfill, blank-page scan) waits until the animation has finished, and Home is held off-screen from painting until the covers fly out. The look, timing (~5 seconds, then the fly-out) and Home layout are unchanged.
