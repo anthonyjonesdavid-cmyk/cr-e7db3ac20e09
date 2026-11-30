@@ -676,21 +676,33 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .anchip[data-st=fail] em{position:absolute;inset:0;background:#7a1d1d99}
 .anchip[data-st=make] em{position:absolute;right:4px;bottom:4px;width:10px;height:10px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:anspin .9s linear infinite}
 
-/* v56/v75 launch panorama: transform/opacity only; drift starts after covers are decoded (.has) */
+/* v56/v75/v81 launch panorama: transform/opacity only; the grid stays hidden until covers
+   are decoded (.has), so placeholder tiles never flash. Drift then starts. On the way out,
+   in-progress covers FLIP into Continue Reading slots; the rest fly outward. Home is
+   measured off-screen and only revealed once those slot covers are hidden, so it cannot
+   paint through mid-intro. will-change is not cleared mid-flight (avoids a layer-dump flash). */
 #splash{position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;transition:opacity .4s ease;cursor:pointer}
 #splash.out{opacity:0;pointer-events:none}
-#splash.fly{background:transparent;pointer-events:none;transition:background-color .35s ease}
-#splash.fly .spvig{opacity:0;transition:opacity .35s ease}
-#splash.fly .sprow{animation-play-state:paused;will-change:auto}
-#splash .spin{transform:rotate(-4deg) scale(1.12);transform-origin:50% 40%}
+#splash.fly{pointer-events:none}
+#splash.fly .sprow{animation-play-state:paused}
+#splash.reveal{background:transparent;pointer-events:none;transition:background-color .35s ease}
+#splash.reveal .spvig{opacity:0;transition:opacity .35s ease}
+#splash .spin{transform:rotate(-4deg) scale(1.12);transform-origin:50% 40%;opacity:0}
+#splash.has .spin{opacity:1}
 #splash .sprow{display:flex;width:max-content;animation:spdrift 80s linear infinite}
 #splash:not(.has) .sprow{animation-play-state:paused}
-#splash.has:not(.fly) .sprow{will-change:transform}
+#splash.has .sprow{will-change:transform}
 #splash .sprow img,#splash .sprow i{display:block;flex:none;border-radius:4px;object-fit:cover}
 #splash .sprow img{opacity:.78}
 #splash .sprow i{background:#1c1c1e}
 #splash .spvig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 30%,rgba(0,0,0,.75) 100%);pointer-events:none}
+#splash .splands{position:absolute;inset:0;z-index:2;pointer-events:none}
+#splash .splands img{display:block;pointer-events:none}
 html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
+html.splash-on.splash-measure #shelf{content-visibility:visible;opacity:0;pointer-events:none}
+html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-events:none;transition:opacity .35s ease}
+html.splash-on.splash-land #contRow .rc.spwait{opacity:0}
+html.splash-on.splash-land #contRow .rc.spfade{opacity:0;transition:opacity .5s ease-out}
 @keyframes spdrift{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){#splash .sprow{animation:none}}
 

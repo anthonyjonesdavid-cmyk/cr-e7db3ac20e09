@@ -280,6 +280,8 @@ function volShelfHTML(groups){ if(!comics.length) return '';
 // long titles shrink to fit the spine (down to 11px) before ellipsis
 function fitSpines(){ document.querySelectorAll('#homeScroll .spine .sp-t').forEach(t=>{ t.style.fontSize=''; const have=t.getBoundingClientRect().height; t.style.maxInlineSize='none'; const need=t.getBoundingClientRect().height; t.style.maxInlineSize=''; if(need<=have+1) return;
   const fs=parseFloat(getComputedStyle(t).fontSize); t.style.fontSize=Math.max(11,Math.floor(fs*have/need*.97*10)/10)+'px'; }); }
+function layoutHome(){ try{ fitSpines(); }catch(e){} try{ if(typeof CF!=='undefined'&&CF.size) CF.size(); }catch(e){} }
+window.__crLayoutHome=layoutHome;
 // per volume, once (when Home first shows it), cached on the first issue's record in IndexedDB: dominant + accent colour
 let spineBusy=false;
 async function sampleSpines(){ if(spineBusy) return; spineBusy=true;

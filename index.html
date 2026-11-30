@@ -724,21 +724,33 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .anchip[data-st=fail] em{position:absolute;inset:0;background:#7a1d1d99}
 .anchip[data-st=make] em{position:absolute;right:4px;bottom:4px;width:10px;height:10px;border:2px solid #fff6;border-top-color:#fff;border-radius:50%;animation:anspin .9s linear infinite}
 
-/* v56/v75 launch panorama: transform/opacity only; drift starts after covers are decoded (.has) */
+/* v56/v75/v81 launch panorama: transform/opacity only; the grid stays hidden until covers
+   are decoded (.has), so placeholder tiles never flash. Drift then starts. On the way out,
+   in-progress covers FLIP into Continue Reading slots; the rest fly outward. Home is
+   measured off-screen and only revealed once those slot covers are hidden, so it cannot
+   paint through mid-intro. will-change is not cleared mid-flight (avoids a layer-dump flash). */
 #splash{position:fixed;inset:0;z-index:2147483000;background:#000;overflow:hidden;transition:opacity .4s ease;cursor:pointer}
 #splash.out{opacity:0;pointer-events:none}
-#splash.fly{background:transparent;pointer-events:none;transition:background-color .35s ease}
-#splash.fly .spvig{opacity:0;transition:opacity .35s ease}
-#splash.fly .sprow{animation-play-state:paused;will-change:auto}
-#splash .spin{transform:rotate(-4deg) scale(1.12);transform-origin:50% 40%}
+#splash.fly{pointer-events:none}
+#splash.fly .sprow{animation-play-state:paused}
+#splash.reveal{background:transparent;pointer-events:none;transition:background-color .35s ease}
+#splash.reveal .spvig{opacity:0;transition:opacity .35s ease}
+#splash .spin{transform:rotate(-4deg) scale(1.12);transform-origin:50% 40%;opacity:0}
+#splash.has .spin{opacity:1}
 #splash .sprow{display:flex;width:max-content;animation:spdrift 80s linear infinite}
 #splash:not(.has) .sprow{animation-play-state:paused}
-#splash.has:not(.fly) .sprow{will-change:transform}
+#splash.has .sprow{will-change:transform}
 #splash .sprow img,#splash .sprow i{display:block;flex:none;border-radius:4px;object-fit:cover}
 #splash .sprow img{opacity:.78}
 #splash .sprow i{background:#1c1c1e}
 #splash .spvig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 30%,rgba(0,0,0,.75) 100%);pointer-events:none}
+#splash .splands{position:absolute;inset:0;z-index:2;pointer-events:none}
+#splash .splands img{display:block;pointer-events:none}
 html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
+html.splash-on.splash-measure #shelf{content-visibility:visible;opacity:0;pointer-events:none}
+html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-events:none;transition:opacity .35s ease}
+html.splash-on.splash-land #contRow .rc.spwait{opacity:0}
+html.splash-on.splash-land #contRow .rc.spfade{opacity:0;transition:opacity .5s ease-out}
 @keyframes spdrift{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media (prefers-reduced-motion:reduce){#splash .sprow{animation:none}}
 
@@ -851,7 +863,10 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 </style>
 </head>
 <body>
-<!-- v75: launch panorama (v58 timing: ~5s, then fly-out). Covers are pre-decoded before the grid starts drifting; heavy startup work waits until it ends. Unique issues are placed without repeats when there are enough, otherwise spread so copies aren't neighbors. -->
+<!-- v81: launch panorama (v58 timing: ~5s, then fly-out). Covers are pre-decoded and the
+     grid stays hidden until that first painted frame, so placeholders never flash. In-progress
+     Continue Reading covers are pinned into the grid and FLIP-glide into their Home slots;
+     other covers fly out as before. Heavy startup work still waits until the intro ends. -->
 <div id="splash" aria-hidden="true"></div>
 <script>
 (function(){ var el=document.getElementById('splash');
@@ -859,7 +874,7 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
   var splashEnd, ended=false;
   window.__crSplashBusy=true;
   window.__crSplashDone=new Promise(function(res){ splashEnd=res; });
-  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on'); splashEnd(); }
+  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on','splash-measure','splash-land'); splashEnd(); }
   var W=innerWidth, H=innerHeight, tw=W<700?84:118, thh=Math.round(tw*1.52), gap=Math.round(tw*.12), rows=Math.ceil(H/(thh+gap))+1, cols=Math.ceil(W/(tw+gap))+2, html='';
   for(var r=0;r<rows;r++){ var t='';
     for(var j=0;j<cols*2;j++) t+='<i data-k="'+(j%cols)+'" style="width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px"></i>';
@@ -873,21 +888,56 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
     return m&&m[1].trim().length>=2&&/[a-z]/i.test(m[1])?m[1].replace(/[\s,_#-]+$/,'').trim():''; }
   function keyOf(c){ var series=(c.series||'').trim(); if(!series) series=guess(c.title||''); series=series.toLowerCase();
     var no=inum(c.title); if(series&&isFinite(no)) return 's:'+series+'#'+no; return 'id:'+(c.id||''); }
-  function unique(list){ var seen=Object.create(null), out=[], i, k; for(i=0;i<list.length;i++){ if(!list[i]) continue; k=list[i].key||(list[i].key=keyOf(list[i])); if(seen[k]) continue; seen[k]=1; out.push(list[i]); } return out; }
+  function uniquePrefer(list, pinSet){ var seen=Object.create(null), out=[], i, k, it, at;
+    pinSet=pinSet||Object.create(null);
+    for(i=0;i<(list||[]).length;i++){ it=list[i]; if(!it) continue; k=it.key||(it.key=keyOf(it));
+      if(seen[k]==null){ seen[k]=out.length; out.push(it); }
+      else { at=seen[k]; if(pinSet[it.id]&&!pinSet[out[at].id]) out[at]=it; } }
+    return out; }
+  function unique(list){ return uniquePrefer(list, null); }
   function shuffle(a){ for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)), x=a[i]; a[i]=a[j]; a[j]=x; } return a; }
   function asItems(a){ var out=[], i, x; if(!a||!a.length) return out;
     for(i=0;i<a.length;i++){ x=a[i]; if(!x) continue;
-      if(x.buf||x.buffer) out.push({id:x.id||'', series:x.series||'', title:x.title||'', buf:x.buf||x.buffer});
+      if(x.buf||x.buffer) out.push({id:x.id||'', series:x.series||'', title:x.title||'', buf:x.buf||x.buffer, lastRead:x.lastRead||0, progress:x.progress||0, pages:x.pages||0, page:x.page||0});
       else if(typeof x==='string') out.push({id:'ls-'+i, series:'', title:'', url:x});
       else out.push({id:'legacy-'+i, series:'', title:'', buf:x}); }
     return unique(out); }
-  function merge(a,b){ return unique((a||[]).concat(b||[])); }
+  function merge(a,b){ return (a||[]).concat(b||[]); }
+  function isDone(c){ return (c.progress||0)>=1; }
+  function isUnread(c){ return !c.lastRead&&!((c.progress||0)>0); }
+  function inProg(c){ return !isDone(c)&&!isUnread(c); }
+  function pinIdsOf(lib){ var H={}, P=[], i, j, c, s, L, cur, ord, nx, hidden, seen=Object.create(null), out=[], cand=[], by=Object.create(null);
+    try{ H=JSON.parse(localStorage.getItem('cr.contHide')||'{}')||{}; }catch(e){ H={}; }
+    try{ P=JSON.parse(localStorage.getItem('cr.contPin')||'[]')||[]; }catch(e){ P=[]; }
+    if(!Array.isArray(P)) P=[];
+    hidden=function(c){ return H[c.id]!=null&&(c.lastRead||0)<=H[c.id]; };
+    for(i=0;i<(lib||[]).length;i++){ c=lib[i]; if(!c||!c.id) continue;
+      if(inProg(c)) cand.push({c:c,t:c.lastRead||0});
+      s=(c.series||'').trim(); if(s){ if(!by[s]) by[s]=[]; by[s].push(c); } }
+    function byIss(a,b){ var x=inum(a.title), y=inum(b.title); if(x!==y){ if(!isFinite(x)) return 1; if(!isFinite(y)) return -1; return x-y; } return String(a.title||'').localeCompare(String(b.title||'')); }
+    for(s in by){ if(!Object.prototype.hasOwnProperty.call(by,s)) continue; L=by[s]; cur=null;
+      for(i=0;i<L.length;i++) if(L[i].lastRead&&(!cur||L[i].lastRead>cur.lastRead)) cur=L[i];
+      if(!cur||!isDone(cur)) continue;
+      ord=L.slice().sort(byIss); nx=null;
+      for(j=ord.indexOf(cur)+1;j<ord.length;j++) if(isUnread(ord[j])){ nx=ord[j]; break; }
+      if(nx) cand.push({c:nx,t:cur.lastRead,next:true}); }
+    for(i=0;i<P.length;i++){ for(j=0;j<(lib||[]).length;j++) if(lib[j]&&lib[j].id===P[i]){ if(!seen[P[i]]){ seen[P[i]]=1; out.push(P[i]); } break; } }
+    cand.sort(function(a,b){ return b.t-a.t; });
+    for(i=0;i<cand.length;i++){ c=cand[i].c; if(!seen[c.id]&&!hidden(c)){ seen[c.id]=1; out.push(c.id); } }
+    return out; }
   function idx(r,c){ return r*cols+c; }
   function wrapc(c){ return (c%cols+cols)%cols; }
   function cheb(r1,c1,r2,c2){ var dc=Math.abs(c1-c2); if(dc>cols-dc) dc=cols-dc; return Math.max(Math.abs(r1-r2),dc); }
-  function place(items){ var u=shuffle(unique(items).slice()), n=cells, grid=new Array(n), keys=new Array(n), i, r, c, b, p, buckets, groups;
+  function place(items, pinIds){ var pinSet=Object.create(null), i;
+    for(i=0;i<(pinIds||[]).length;i++) pinSet[pinIds[i]]=1;
+    var u=shuffle(uniquePrefer(items, pinSet).slice()), n=cells, grid=new Array(n), keys=new Array(n), r, c, b, p, buckets, groups, pins=[], rest=[], chosen;
     if(!u.length) return [];
-    if(u.length>=n){ for(i=0;i<n;i++) grid[i]=u[i]; return grid; }
+    if(u.length>=n){
+      for(i=0;i<u.length;i++){ if(pinSet[u[i].id]) pins.push(u[i]); else rest.push(u[i]); }
+      if(pins.length>=n) chosen=shuffle(pins).slice(0,n);
+      else { shuffle(rest); chosen=pins.concat(rest).slice(0,n); shuffle(chosen); }
+      for(i=0;i<n;i++) grid[i]=chosen[i];
+      return grid; }
     // 4 color classes of the king-move grid are independent sets: copies in the same class are never 8-adjacent.
     if(u.length>=4){ buckets=[[],[],[],[]]; groups=[[],[],[],[]];
       for(r=0;r<rows;r++) for(c=0;c<cols;c++) buckets[(r%2)*2+(c%2)].push(idx(r,c));
@@ -922,15 +972,30 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
     function go(u){ var im=new Image(); im.onload=function(){ if(im.decode) im.decode().then(function(){ res(item); }, function(){ res(item); }); else res(item); };
       im.onerror=function(){ res(item); }; im.src=u; }
   }); }
-  function paint(grid){ if(out||filled) return; filled=true;
-    var laid=rowMajor(grid), rs=el.querySelectorAll('.sprow'), r, j, ts, item, im;
-    for(r=0;r<rs.length;r++){ ts=rs[r].children; for(j=0;j<ts.length;j++){ item=(laid[r]||[])[j%cols];
-      im=document.createElement('img'); im.alt=''; im.style.cssText=ts[j].style.cssText;
-      if(item&&item.url){ im.src=item.url; im.dataset.key=item.key||''; if(item.id) im.dataset.id=item.id; }
-      rs[r].replaceChild(im,ts[j]); } }
-    el.classList.add('has'); window.__crSplashGrid={rows:rows,cols:cols,keys:(laid||[]).map(function(row){ return row.map(function(it){ return it&&it.key; }); })}; }
-  function prepare(list){ if(out||filled) return; var items=unique(list||[]); if(!items.length) return;
-    Promise.all(items.map(decodeOne)).then(function(){ if(out||filled) return; paint(place(items)); }); }
+  function paint(grid, pinIds){ if(out||filled) return; filled=true;
+    var laid=rowMajor(grid), rs=el.querySelectorAll('.sprow'), r, j, item, im, spin=el.querySelector('.spin'), next, row, gapSt, durSt, dirSt, iStyle;
+    if(!spin) return;
+    next=spin.cloneNode(false); next.style.marginTop=spin.style.marginTop;
+    for(r=0;r<rs.length;r++){
+      gapSt=rs[r].style.marginBottom; durSt=rs[r].style.animationDuration; dirSt=rs[r].style.animationDirection;
+      row=document.createElement('div'); row.className='sprow'; row.style.marginBottom=gapSt; row.style.animationDuration=durSt; row.style.animationDirection=dirSt;
+      for(j=0;j<(cols*2);j++){
+        item=(laid[r]||[])[j%cols];
+        im=document.createElement('img'); im.alt='';
+        iStyle=rs[r].children[j]&&rs[r].children[j].style?rs[r].children[j].style.cssText:('width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px');
+        im.style.cssText=iStyle;
+        if(item&&item.url){ im.src=item.url; im.dataset.key=item.key||''; if(item.id) im.dataset.id=item.id; }
+        row.appendChild(im);
+      }
+      next.appendChild(row);
+    }
+    spin.parentNode.replaceChild(next, spin);
+    el.classList.add('has');
+    window.__crSplashGrid={rows:rows,cols:cols,pins:pinIds||[],keys:(laid||[]).map(function(row){ return row.map(function(it){ return it&&it.key; }); }),ids:(laid||[]).map(function(row){ return row.map(function(it){ return it&&it.id; }); })}; }
+  function prepare(list, pinIds){ if(out||filled) return; var pinSet=Object.create(null), i;
+    for(i=0;i<(pinIds||[]).length;i++) pinSet[pinIds[i]]=1;
+    var items=uniquePrefer(list||[], pinSet); if(!items.length) return;
+    Promise.all(items.map(decodeOne)).then(function(){ if(out||filled) return; paint(place(items, pinIds), pinIds); }); }
   function loadSnap(cb){ try{ var old=JSON.parse(localStorage.getItem('cr-splash-v1')||'[]')||[]; if(old.length){ cb(asItems(old)); return; } }catch(e){}
     try{ var s=indexedDB.open('cr-splash',1);
       s.onupgradeneeded=function(){ s.result.createObjectStore('k'); };
@@ -941,23 +1006,87 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
       q.onupgradeneeded=function(e){ try{ e.target.transaction.abort(); }catch(x){} };
       q.onsuccess=function(){ var d=q.result; try{ if(!d.objectStoreNames.contains('comics')){ d.close(); cb([]); return; }
           var out=[], cur=d.transaction('comics').objectStore('comics').openCursor();
-          cur.onsuccess=function(){ var c=cur.result; if(c){ var v=c.value; if(v&&v.cover) out.push({id:v.id||'', series:v.series||'', title:v.title||'', buf:v.cover}); c.continue(); } else { d.close(); cb(unique(out)); } };
+          cur.onsuccess=function(){ var c=cur.result; if(c){ var v=c.value; if(v&&v.cover) out.push({id:v.id||'', series:v.series||'', title:v.title||'', buf:v.cover, lastRead:v.lastRead||0, progress:v.progress||0, pages:v.pages||0, page:v.page||0}); c.continue(); } else { d.close(); cb(out); } };
         }catch(x){ d.close(); cb([]); } }; q.onerror=function(){ cb([]); }; }catch(x){ cb([]); } }
-  loadSnap(function(snap){ if(unique(snap).length>=cells){ prepare(snap); return; }
-    var posted=false, wait=setTimeout(function(){ wait=0; if(!posted&&snap.length){ posted=true; prepare(snap); } },180);
-    loadLib(function(lib){ if(wait) clearTimeout(wait); if(posted||filled||out) return; posted=true; prepare(merge(snap,lib)); }); });
+  var snapItems=[], libItems=[], snapReady=false, libReady=false, prepT=0;
+  function goPrep(){ if(out||filled) return; var pins=pinIdsOf(libItems); prepare(merge(snapItems, libItems), pins); }
+  function maybePrep(){ if(out||filled) return; if(snapReady&&libReady){ if(prepT) clearTimeout(prepT); goPrep(); } }
+  loadSnap(function(snap){ snapItems=snap||[]; snapReady=true;
+    if(!libReady) prepT=setTimeout(function(){ if(!filled&&!out&&snapItems.length) goPrep(); },450);
+    maybePrep(); });
+  loadLib(function(lib){ libItems=lib||[]; libReady=true; maybePrep(); });
   var hideT=0, out=false;
   window.__crSplashHide=function(now){ if(out||(gone&&!now)) return; gone=true; clearTimeout(hideT); var wait=now?0:Math.max(0,5000-performance.now());
     hideT=setTimeout(function(){ if(out) return; out=true; fly(); },wait); };
-  function fly(){ var rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if(rm){ finishSplash(); el.classList.add('out'); setTimeout(function(){ el.remove(); },450); return; }
-    var cx=innerWidth/2, cy=innerHeight/2, tiles=el.querySelectorAll('.sprow img,.sprow i'), D=Math.hypot(innerWidth,innerHeight);
-    Array.prototype.forEach.call(tiles,function(t){ var r=t.getBoundingClientRect(); if(r.right<0||r.left>innerWidth||r.bottom<0||r.top>innerHeight){ t.style.visibility='hidden'; return; }
+  function visArea(r){ var x=Math.max(0,Math.min(r.right,innerWidth)-Math.max(r.left,0)), y=Math.max(0,Math.min(r.bottom,innerHeight)-Math.max(r.top,0)); return x>0&&y>0?x*y:0; }
+  function boxOf(n){ var r=n.getBoundingClientRect(); return {x:r.left,y:r.top,w:r.width,h:r.height}; }
+  function fly(){ var rm=matchMedia('(prefers-reduced-motion: reduce)').matches, html=document.documentElement;
+    if(rm){ finishSplash(); el.classList.add('out'); setTimeout(function(){ if(el.parentNode) el.remove(); },450); return; }
+    // Pause the drift first so tile rects are stable. Keep the opaque backdrop until
+    // Home has been measured and Continue Reading covers are hidden, so Home cannot flash through.
+    el.classList.add('fly');
+    var slots=[], lands=[], i, tiles, cx=innerWidth/2, cy=innerHeight/2, D=Math.hypot(innerWidth,innerHeight);
+    try{
+      html.classList.add('splash-measure');
+      if(typeof window.__crLayoutHome==='function') window.__crLayoutHome();
+      void (document.getElementById('shelf')||el).offsetHeight;
+      var row=document.getElementById('contRow');
+      if(row){ var rcs=row.querySelectorAll('.rc[data-id]'), rc, cover, id, br, on=0;
+        for(i=0;i<rcs.length;i++){ rc=rcs[i]; id=rc.getAttribute('data-id'); if(!id) continue;
+          cover=rc.querySelector('.cvr')||rc;
+          br=cover.getBoundingClientRect();
+          rc.classList.add('spwait');
+          slots.push({id:id,el:rc,cover:cover,to:boxOf(cover),on:visArea(br)>1});
+          if(visArea(br)>1) on++; }
+      }
+    }catch(e){ slots=[]; }
+    window.__crSplashLand={slots:slots.map(function(s){ return {id:s.id,to:s.to,on:s.on}; }), started:true, done:false};
+    if(slots.length){
+      var layer=document.createElement('div'); layer.className='splands'; el.appendChild(layer);
+      tiles=el.querySelectorAll('.sprow img,.sprow i');
+      slots.forEach(function(s, si){
+        var best=null, bestA=0, t, a, from;
+        Array.prototype.forEach.call(tiles, function(t){ if((t.dataset&&t.dataset.id)===s.id){ a=visArea(t.getBoundingClientRect()); if(a>bestA){ bestA=a; best=t; } } });
+        if(!best||bestA<4){ s.el.classList.add('spfade'); return; }
+        from=boxOf(best);
+        var im=document.createElement('img'); im.alt=''; im.src=best.currentSrc||best.src||'';
+        im.dataset.id=s.id;
+        im.style.cssText='position:fixed;left:0;top:0;width:'+from.w+'px;height:'+from.h+'px;margin:0;border-radius:4px;object-fit:cover;opacity:.78;transform:translate3d('+from.x.toFixed(1)+'px,'+from.y.toFixed(1)+'px,0);transform-origin:0 0;will-change:transform,opacity;z-index:3;';
+        layer.appendChild(im);
+        best.style.visibility='hidden';
+        s.from=from; s.clone=im;
+        lands.push(s);
+      });
+      window.__crSplashLand.lands=lands.map(function(s){ return {id:s.id,from:s.from,to:s.to}; });
+    }
+    tiles=el.querySelectorAll('.sprow img,.sprow i');
+    Array.prototype.forEach.call(tiles,function(t){ if(t.style.visibility==='hidden') return;
+      var r=t.getBoundingClientRect(); if(r.right<0||r.left>innerWidth||r.bottom<0||r.top>innerHeight){ t.style.visibility='hidden'; return; }
       var dx=r.left+r.width/2-cx, dy=r.top+r.height/2-cy, d=Math.hypot(dx,dy)||1, k=D/d;
       t.style.willChange='transform';
       t.style.transition='transform .7s cubic-bezier(.5,0,.75,0) '+Math.round(Math.random()*180)+'ms';
       t.style.transform='translate3d('+(dx*k).toFixed(0)+'px,'+(dy*k).toFixed(0)+'px,0) rotate('+((Math.random()-.5)*60).toFixed(0)+'deg)'; });
-    el.classList.add('fly'); finishSplash(); setTimeout(function(){ el.remove(); },950); }
+    var nL=lands.length, dur=560;
+    function delayOf(i){ return nL<=1?0:Math.round(i*Math.min(40,140/Math.max(1,nL-1))); }
+    requestAnimationFrame(function(){
+      html.classList.add('splash-land');
+      el.classList.add('reveal');
+      requestAnimationFrame(function(){
+        lands.forEach(function(s,i){
+          var sx=s.to.w/Math.max(1,s.from.w), sy=s.to.h/Math.max(1,s.from.h);
+          s.clone.style.transition='transform '+dur+'ms cubic-bezier(.16,1,.3,1) '+delayOf(i)+'ms, opacity '+dur+'ms ease-out '+delayOf(i)+'ms';
+          s.clone.style.transform='translate3d('+s.to.x.toFixed(1)+'px,'+s.to.y.toFixed(1)+'px,0) scale('+sx+','+sy+')';
+          s.clone.style.opacity='1';
+        });
+        slots.forEach(function(s){ if(!s.clone){ s.el.classList.add('spfade'); s.el.classList.remove('spwait'); } });
+      });
+    });
+    setTimeout(function(){
+      slots.forEach(function(s){ s.el.classList.remove('spwait','spfade'); s.el.style.opacity=''; });
+      var layer=el.querySelector('.splands'); if(layer) layer.remove();
+      if(window.__crSplashLand) window.__crSplashLand.done=true;
+    }, 780);
+    setTimeout(function(){ finishSplash(); if(el.parentNode) el.remove(); }, 950); }
   el.addEventListener('pointerdown',function(){ window.__crSplashHide(true); });
   setTimeout(function(){ window.__crSplashHide(true); },15000);   // never trap the screen
 })();
@@ -1064,7 +1193,7 @@ html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 <script>
 // Promise.withResolvers polyfill for older iPadOS (pdf.js 4 uses it)
 if(!Promise.withResolvers){Promise.withResolvers=function(){let a,b;const p=new Promise((r,j)=>{a=r;b=j});return{promise:p,resolve:a,reject:b}}}
-if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=80',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
+if('serviceWorker' in navigator && location.protocol!=='file:'){ addEventListener('load',()=>{ navigator.serviceWorker.register('sw.js?v=81',{updateViaCache:'none'}).then(r=>r.update()).catch(()=>{}); }); const hadSW=!!navigator.serviceWorker.controller; navigator.serviceWorker.addEventListener('controllerchange',()=>{ if(hadSW&&!window.__crReloading){ /* update only: first install must not reload (it cut off a first import) */ window.__crReloading=1; location.reload(); } }); }
 </script>
   <section id="about" class="hidden" aria-label="About this issue"><header class="rkbar"><div class="tb-row rk-row">
     <button class="icbtn" id="abClose" aria-label="Back"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg></button>
@@ -1706,6 +1835,8 @@ function volShelfHTML(groups){ if(!comics.length) return '';
 // long titles shrink to fit the spine (down to 11px) before ellipsis
 function fitSpines(){ document.querySelectorAll('#homeScroll .spine .sp-t').forEach(t=>{ t.style.fontSize=''; const have=t.getBoundingClientRect().height; t.style.maxInlineSize='none'; const need=t.getBoundingClientRect().height; t.style.maxInlineSize=''; if(need<=have+1) return;
   const fs=parseFloat(getComputedStyle(t).fontSize); t.style.fontSize=Math.max(11,Math.floor(fs*have/need*.97*10)/10)+'px'; }); }
+function layoutHome(){ try{ fitSpines(); }catch(e){} try{ if(typeof CF!=='undefined'&&CF.size) CF.size(); }catch(e){} }
+window.__crLayoutHome=layoutHome;
 // per volume, once (when Home first shows it), cached on the first issue's record in IndexedDB: dominant + accent colour
 let spineBusy=false;
 async function sampleSpines(){ if(spineBusy) return; spineBusy=true;
@@ -4824,10 +4955,16 @@ function imgOf(blob){ return new Promise((res,rej)=>{ const u=URL.createObjectUR
 function splashKey(c){ const series=((c.series||'').trim()||(typeof seriesGuess==='function'?seriesGuess(c.title||''):'')).toLowerCase();
   const no=typeof issueNo==='function'?issueNo(c.title):NaN; if(series&&isFinite(no)&&no!==Infinity) return 's:'+series+'#'+no; return 'id:'+c.id; }
 async function saveSplash(){ if(splashBusy||Date.now()-splashSaved<60000) return; splashBusy=true;
-  try{ const seen=new Set(); const pool=comics.filter(c=>c.cover).filter(c=>{ const k=splashKey(c); if(seen.has(k)) return false; seen.add(k); return true; }); if(!pool.length) return;
-  for(let i=pool.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [pool[i],pool[j]]=[pool[j],pool[i]]; }
+  try{ const pinIds=new Set(); try{ (typeof contList==='function'?contList():[]).forEach(x=>{ if(x&&x.c&&x.c.id) pinIds.add(x.c.id); }); }catch(e){}
+    const seen=new Set(); const withCover=comics.filter(c=>c.cover);
+    const pins=withCover.filter(c=>pinIds.has(c.id));
+    pins.forEach(c=>seen.add(splashKey(c)));
+    const rest=withCover.filter(c=>!pinIds.has(c.id)).filter(c=>{ const k=splashKey(c); if(seen.has(k)) return false; seen.add(k); return true; });
+    for(let i=rest.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [rest[i],rest[j]]=[rest[j],rest[i]]; }
+    const pool=pins.concat(rest); if(!pool.length) return;
   const out=[], cv=document.createElement('canvas'); cv.width=120; cv.height=182; const g=cv.getContext('2d');
-  let n=0; for(const c of pool.slice(0,120)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
+  const cap=Math.max(120, pins.length);
+  let n=0; for(const c of pool.slice(0,cap)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
       const s=Math.max(120/w,182/h); g.fillStyle='#000'; g.fillRect(0,0,120,182); g.drawImage(bm,(120-w*s)/2,(182-h*s)/2,w*s,h*s); bm.close&&bm.close();
       const jb=await toJpeg(cv); if(jb) out.push({id:c.id, series:c.series||'', title:c.title||'', buf:await jb.arrayBuffer()}); }catch(e){ console.warn('splash thumb',e); }
     if((++n%4)===0) await new Promise(r=>requestAnimationFrame(r)); }

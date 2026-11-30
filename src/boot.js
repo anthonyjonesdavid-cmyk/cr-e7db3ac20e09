@@ -11,10 +11,16 @@ function imgOf(blob){ return new Promise((res,rej)=>{ const u=URL.createObjectUR
 function splashKey(c){ const series=((c.series||'').trim()||(typeof seriesGuess==='function'?seriesGuess(c.title||''):'')).toLowerCase();
   const no=typeof issueNo==='function'?issueNo(c.title):NaN; if(series&&isFinite(no)&&no!==Infinity) return 's:'+series+'#'+no; return 'id:'+c.id; }
 async function saveSplash(){ if(splashBusy||Date.now()-splashSaved<60000) return; splashBusy=true;
-  try{ const seen=new Set(); const pool=comics.filter(c=>c.cover).filter(c=>{ const k=splashKey(c); if(seen.has(k)) return false; seen.add(k); return true; }); if(!pool.length) return;
-  for(let i=pool.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [pool[i],pool[j]]=[pool[j],pool[i]]; }
+  try{ const pinIds=new Set(); try{ (typeof contList==='function'?contList():[]).forEach(x=>{ if(x&&x.c&&x.c.id) pinIds.add(x.c.id); }); }catch(e){}
+    const seen=new Set(); const withCover=comics.filter(c=>c.cover);
+    const pins=withCover.filter(c=>pinIds.has(c.id));
+    pins.forEach(c=>seen.add(splashKey(c)));
+    const rest=withCover.filter(c=>!pinIds.has(c.id)).filter(c=>{ const k=splashKey(c); if(seen.has(k)) return false; seen.add(k); return true; });
+    for(let i=rest.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); [rest[i],rest[j]]=[rest[j],rest[i]]; }
+    const pool=pins.concat(rest); if(!pool.length) return;
   const out=[], cv=document.createElement('canvas'); cv.width=120; cv.height=182; const g=cv.getContext('2d');
-  let n=0; for(const c of pool.slice(0,120)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
+  const cap=Math.max(120, pins.length);
+  let n=0; for(const c of pool.slice(0,cap)){ try{ const bm=await decode(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); const w=bm.width, h=bm.height;
       const s=Math.max(120/w,182/h); g.fillStyle='#000'; g.fillRect(0,0,120,182); g.drawImage(bm,(120-w*s)/2,(182-h*s)/2,w*s,h*s); bm.close&&bm.close();
       const jb=await toJpeg(cv); if(jb) out.push({id:c.id, series:c.series||'', title:c.title||'', buf:await jb.arrayBuffer()}); }catch(e){ console.warn('splash thumb',e); }
     if((++n%4)===0) await new Promise(r=>requestAnimationFrame(r)); }

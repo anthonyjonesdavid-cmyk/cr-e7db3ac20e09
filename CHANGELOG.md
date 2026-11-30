@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v81 — 2026-11-30
+
+- **Covers land on the shelf.** When the opening grid flies out, in-progress Continue Reading covers now glide from their grid cell into their exact Continue Reading slot (about half a second, slightly staggered). Other covers fly outward as before. Those in-progress issues are always included in the opening grid — they used to be left out when the saved snapshot was already full — and identical neighbors are still avoided. Off-screen slots in the row fade in. If nothing is in progress, or if Reduce Motion is on, the intro behaves as it did. Home’s layout is unchanged.
+- **The opening grid no longer flickers.** The gray placeholder tiles were painting first, then swapping to decoded covers; at the fly-out the backdrop also went transparent while Home was un-hidden, so Home could flash through, and toggling `will-change` mid-flight could dump a compositor layer. The grid now stays on a black backdrop until every cover is decoded, then appears in one frame and does not change image or visibility until the fly-out. Home is measured off-screen and only revealed once the Continue Reading covers are hidden, so the landing swap has no pop. New suite `test/e2e_v81.py`.
+
+
 ## cr-v80 — 2026-11-30
 
 - **AI upscale works on iPad.** On a recent iPad (including the 13-inch iPad Air in the Home Screen app) choosing AI upscale no longer shows “isn’t available on this device” and then sticks on Sharpen. The earlier build treated a large retina page, a slow first run, or a stuck WebGPU check as “this device can’t run it.” The app now does a real start-up probe (load the model, run one tiny tile), always falls back to single-thread wasm when WebGPU is missing or hangs — Safari often has `navigator.gpu` in standalone and then fails — and never latches “unavailable.” A failed download or start shows a short reason under the control, for example “Download failed, tap to retry.” Tapping AI again, or reopening the app, always retries. Home is unchanged.
