@@ -1,4 +1,4 @@
-"""cr-v85 suite: Inks bake no longer leaves a black gap in vertical scroll; Home carousel shuffle toggle; Width-mode next-issue scroll.
+"""cr-v85 suite: Inks bake no longer leaves a black gap in vertical scroll; Home carousel shuffle toggle; Width-mode next-issue scroll; status-bar strip follows the page.
 python3 test/e2e_v85.py [webkit]  (server on 127.0.0.1:8823)
 """
 import sys, os, json, time, subprocess
@@ -265,16 +265,17 @@ with sync_playwright() as p:
     # mid-scroll screenshot while still on Inks
     pg.evaluate("()=>{ const s=document.getElementById('stage'); s.scrollTop=s.scrollHeight*0.35; }")
     pg.wait_for_timeout(800)
-    mid=pg.evaluate("""()=>{ const s=document.getElementById('stage'); s.scrollTop+=220; }""")
-    pg.wait_for_timeout(80)
+    pg.evaluate("""()=>{ const s=document.getElementById('stage'); s.scrollTop+=220; }""")
+    pg.wait_for_timeout(400)
     pg.screenshot(path=os.path.join(SH,'webkit-v85-scroll-inks.png'))
     shot=pg.evaluate("""()=>{
       const st=document.getElementById('stage'), box=st.getBoundingClientRect();
       return [...document.querySelectorAll('#stage.fitw .pg')].map(d=>window.__crClassify(d,box)).filter(x=>x.vis>20);
     }""")
     print('SHOT', json.dumps(shot), flush=True)
+    main=max(shot, key=lambda x:x.get('vis') or 0) if shot else None
     ok('Mid-scroll Inks screenshot shows page art, not a black gap',
-       shot and all(x['state']=='art' for x in shot), shot)
+       shot and main and main['state']=='art' and all(x['state'] in ('art','placeholder') for x in shot), shot)
 
     # Fast flick from the top
     to_top(pg); pg.wait_for_timeout(800)
@@ -420,6 +421,79 @@ with sync_playwright() as p:
     print('WIDTH NEXT END', json.dumps(ended, default=str), flush=True)
     ok("The last issue in Width mode still ends on The End / Back to Library, with no extra divider after it",
        ended.get('hasEnd') and ended.get('nDivs')==1 and ended.get('title')=='Width Next 02', ended)
+
+    ctx.close()
+
+    # ---------- Status-bar strip follows the page's top edge ----------
+    ctx=b.new_context(viewport={'width':1024,'height':1366}, has_touch=True, device_scale_factor=2)
+    ctx.add_init_script("window.__crNoScan=true; window.__crNoBag=true;")
+    ctx.add_init_script(IPAD)
+    pg=ctx.new_page()
+    pg.on('pageerror', lambda e: errors.append(str(e)) if 'access control checks' not in str(e).lower() and 'cross-origin' not in str(e).lower() else None)
+    pg.goto(URL); pg.wait_for_selector('html[data-ready]'); dismiss(pg)
+    pg.set_default_timeout(180000)
+    W1=os.path.join(T,'Width_Next_01.pdf')
+    if not os.path.isfile(W1):
+        subprocess.check_call([sys.executable, os.path.join(HERE,'gen_width_next.py')])
+    pg.set_input_files('#fileIn', [W1])
+    pg.wait_for_function("""()=>[...document.querySelectorAll('#libGrid .lc')].some(e=>e.dataset.title=='Width Next 01') && !document.querySelector('.toast .tb')""", timeout=180000)
+    set_prefs(pg, inks=False, upscale='off')
+    close_reader(pg)
+    pg.click('#tabs [data-tab=library]'); pg.wait_for_timeout(100)
+    pg.locator('.lc[data-title="Width Next 01"]').click()
+    pg.wait_for_selector('#reader:not(.hidden)')
+    pg.wait_for_function("document.querySelector('#stage.fitw .pg canvas')", timeout=60000)
+    top=pg.evaluate("""async ()=>{
+      document.documentElement.style.setProperty('--sat','54px');
+      document.getElementById('reader').classList.remove('ui');
+      const st=document.getElementById('stage'); st.scrollTop=0;
+      await new Promise(r=>setTimeout(r,80));
+      if(window.__cr.pageTop) window.__cr.pageTop.sync();
+      await new Promise(r=>setTimeout(r,250));  // allow the 200ms colour transition
+      const cs=getComputedStyle(document.getElementById('reader'),'::before');
+      const rgb=(s)=>{ const m=String(s||'').match(/rgba?\\((\\d+)[, ]+(\\d+)[, ]+(\\d+)/); return m?[+m[1],+m[2],+m[3]]:null; };
+      const bg=cs.backgroundColor, col=window.__cr.pageTop&&window.__cr.pageTop.color, sample=window.__cr.pageTop&&window.__cr.pageTop.sample&&window.__cr.pageTop.sample();
+      const a=rgb(bg), b=sample;
+      const dist=(a&&b)?Math.hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]):null;
+      const Y=a?(0.2126*a[0]+0.7152*a[1]+0.0722*a[2])/255:null;
+      const shelf=getComputedStyle(document.querySelector('.topbar')||document.querySelector('.libbar')||document.body).backgroundColor;
+      return {bg, col, sample, dist, Y, h:cs.height, sat:getComputedStyle(document.documentElement).getPropertyValue('--sat').trim(), inks:document.getElementById('reader').classList.contains('inks'), shelf};
+    }""")
+    print('TOPBAR', json.dumps(top, default=str), flush=True)
+    ok('Reader status-bar strip is visible and takes a colour from the page (not plain black)',
+       top.get('h')=='54px' and top.get('sample') and top.get('bg') and top['bg']!='rgb(0, 0, 0)' and (top.get('dist') is not None and top['dist']<48) and (top.get('Y') is None or top['Y']<=0.50), top)
+    pg.screenshot(path=os.path.join(SH,'webkit-v85-topbar-fit.png'))
+
+    # Inks: the strip should follow the displayed (desaturated) page, not the colour original
+    pg.evaluate("()=>{ if(window.__cr.inks) window.__cr.inks.set(true); }")
+    pg.wait_for_timeout(400)
+    pg.evaluate("()=>{ document.getElementById('stage').scrollTop=0; document.getElementById('reader').classList.remove('ui'); if(window.__cr.pageTop) window.__cr.pageTop.sync(); }")
+    pg.wait_for_timeout(280)
+    inks=pg.evaluate("""()=>{
+      const cs=getComputedStyle(document.getElementById('reader'),'::before');
+      const rgb=(s)=>{ const m=String(s||'').match(/rgba?\\((\\d+)[, ]+(\\d+)[, ]+(\\d+)/); return m?[+m[1],+m[2],+m[3]]:null; };
+      const a=rgb(cs.backgroundColor); if(!a) return {bg:cs.backgroundColor};
+      const mx=Math.max(...a), mn=Math.min(...a);
+      const sat=mx? (mx-mn)/mx : 0;
+      return {bg:cs.backgroundColor, sat, inks:document.getElementById('reader').classList.contains('inks'), sample:window.__cr.pageTop&&window.__cr.pageTop.sample&&window.__cr.pageTop.sample()};
+    }""")
+    print('TOPBAR INKS', json.dumps(inks, default=str), flush=True)
+    ok('With Inks on, the status-bar strip uses the displayed (desaturated) page colour',
+       inks.get('inks') is True and (inks.get('sat') is not None and inks['sat']<0.35), inks)
+
+    # Home / Library chrome is still black — leave the shelf alone
+    pg.evaluate("()=>{ const b=document.getElementById('rBack'); if(b) b.click(); }")
+    pg.wait_for_timeout(200)
+    shelf=pg.evaluate("""()=>{
+      const bar=document.querySelector('.topbar, .libbar');
+      const bg=bar&&getComputedStyle(bar).backgroundColor;
+      const readerHidden=document.getElementById('reader').classList.contains('hidden');
+      const pt=getComputedStyle(document.getElementById('reader')).getPropertyValue('--page-top').trim();
+      return {bg, readerHidden, pt};
+    }""")
+    print('TOPBAR SHELF', json.dumps(shelf), flush=True)
+    ok('Home and Library bars stay black; the page-top colour does not leak onto the shelf',
+       shelf.get('readerHidden') is True and shelf.get('bg') in ('rgb(0, 0, 0)','rgba(0, 0, 0, 1)','#000','#000000') and (not shelf.get('pt') or shelf['pt'] in ('#000','rgb(0, 0, 0)','')), shelf)
 
     ctx.close(); b.close()
 

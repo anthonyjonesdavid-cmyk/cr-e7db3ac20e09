@@ -156,7 +156,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .toast .tb i{display:block;height:100%;background:#fff;transition:width .2s}
 
 /* ---------- Reader ---------- */
-#reader{background:var(--read);z-index:10}
+#reader{--page-top:#000;background:var(--read);z-index:10}
 #stage{position:absolute;inset:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:var(--read)}
 #zoomer{position:absolute;inset:0;transform-origin:0 0}
 #zoomer.anim{transition:transform .26s cubic-bezier(.2,.8,.2,1)}
@@ -311,9 +311,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .arr.off .at{opacity:.45}
 .arr.drag{z-index:2;box-shadow:0 10px 30px rgba(0,0,0,.6);border-radius:10px;background:#2c2c2e;cursor:grabbing}
 .arrm .mf{flex-wrap:wrap}
-/* Top chrome is fully opaque black: no translucency, blur, or fade; nothing shows through under the status bar */
+/* Shelf / library chrome stays fully opaque black. In the reader, the status-bar strip (#reader::before) follows the page. */
 .topbar,.libbar,.rbar,#pages .ph{background:#000!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;opacity:1}
-#reader::before{content:"";position:absolute;left:0;right:0;top:0;height:var(--sat);background:#000;z-index:21;pointer-events:none}
+#reader::before{content:"";position:absolute;left:0;right:0;top:0;height:var(--sat);background:var(--page-top,#000);transition:background-color .2s ease;z-index:21;pointer-events:none}
 #libBack{display:none}#shelf.scoped #libBack{display:inline-flex}#shelf.scoped #settingsBtn{display:none}
 #shelf.scoped .libbar,#shelf.scoped #azIndex{display:none!important}
 .tb-r{position:relative;display:flex;justify-content:flex-end;align-items:center}
