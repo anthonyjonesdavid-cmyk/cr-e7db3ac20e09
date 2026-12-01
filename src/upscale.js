@@ -21,7 +21,7 @@ const Upscale=(()=>{
   let memPx=0, workCount=0;
   const times={sharpenMs:0, aiMs:0, backend:null, lastWhy:null, peakJsHeap:0, firstMs:0, tiles:0, skipped:false, inW:0, inH:0, outW:0, outH:0};
   const holds=new WeakSet();
-  let progHideT=0, runningPrio=0, visLeft=0;
+  let progHideT=0, runningPrio=0, visLeft=0, busyJob=null;
 
   function active(){ return mode==='sharpen'||(mode==='ai'); }
   function wantAI(){ return mode==='ai'&&!fallback; }
@@ -179,7 +179,7 @@ const Upscale=(()=>{
     const out=document.createElement('canvas'); out.width=w; out.height=h;
     const sctx=src.getContext('2d',{willReadFrequently:true});
     const img=sctx.getImageData(0,0,w,h), d=img.data;
-    const dst=out.getContext('2d',{alpha:false}).createImageData(w,h), o=dst.data;
+    const dst=ctx2d(out,{alpha:false}).createImageData(w,h), o=dst.data;
     const amt=1.15;
     const at=(x,y,c)=>{ x=x<0?0:x>=w?w-1:x; y=y<0?0:y>=h?h-1:y; return d[(y*w+x)*4+c]/255; };
     for(let y=0;y<h;y++) for(let x=0;x<w;x++){
@@ -218,7 +218,8 @@ const Upscale=(()=>{
     g.drawArrays(g.TRIANGLE_STRIP,0,4);
     g.deleteTexture(tex);
     const out=document.createElement('canvas'); out.width=w; out.height=h;
-    out.getContext('2d',{alpha:false}).drawImage(glC,0,0);
+    ctx2d(out,{alpha:false}).drawImage(glC,0,0);
+    glC.width=1; glC.height=1;   // v84: don't keep a page-sized GL buffer alive between pages
     return out;
   }
 
@@ -240,8 +241,7 @@ const Upscale=(()=>{
     if(!out) try{ out=sharpenCPU(ent.canvas); }catch(e){ out=null; }
     times.sharpenMs=Math.round((performance.now()-t0)*10)/10;
     if(!out) return ent.canvas;
-    if(ent.sharp) freeCanvas(ent.sharp);
-    ent.sharp=out; ent.sharpKey=key;
+    const old=ent.sharp; ent.sharp=out; ent.sharpKey=key; releaseCanvas(old);
     return out;
   }
 
@@ -322,18 +322,15 @@ const Upscale=(()=>{
   function memPut(k, canvas){
     if(!k||!canvas) return;
     const px=canvas.width*canvas.height;
-    if(mem.has(k)){ const old=mem.get(k); memPx-=old.px; if(old.canvas&&old.canvas!==canvas&&!holds.has(old.canvas)) freeCanvas(old.canvas); mem.delete(k); }
-    mem.set(k,{canvas, px, t:Date.now()}); holds.add(canvas); memPx+=px;
-    while((mem.size>MEM_MAX||memPx>MEM_PX)&&mem.size>1){
-      const first=mem.keys().next().value;
-      const old=mem.get(first); mem.delete(first); memPx-=old.px;
-      // don't free if some cache entry still points at it
-      let used=false; if(typeof cache!=='undefined') cache.forEach(e=>{ if(e.ai===old.canvas||e.sharp===old.canvas) used=true; });
-      if(!used){ holds.delete(old.canvas); freeCanvas(old.canvas); }
-    }
+    if(mem.has(k)){ const old=mem.get(k); memPx-=old.px; mem.delete(k); if(old.canvas!==canvas) releaseCanvas(old.canvas); }
+    mem.set(k,{canvas, px, t:Date.now()}); memPx+=px;
+    while((mem.size>MEM_MAX||memPx>MEM_PX)&&mem.size>1) trimMem();
   }
+  // v84: drop the oldest AI result (released only if no page shows it and no cache entry holds it)
+  function trimMem(){ if(!mem.size) return false; const first=mem.keys().next().value; const old=mem.get(first); mem.delete(first); memPx-=old.px; releaseCanvas(old.canvas); return true; }
+  function memCanvases(){ return [...mem.values()].map(m=>m.canvas).filter(Boolean); }
   function memGet(k){ const e=mem.get(k); if(!e||!e.canvas||e.canvas.width<2) return null; mem.delete(k); mem.set(k,e); return e.canvas; }
-  function holdsCanvas(c){ return !!(c&&holds.has(c)); }
+  function holdsCanvas(c){ if(!c) return false; for(const m of mem.values()) if(m.canvas===c) return true; return false; }
 
   /* ---- Worker / ORT ---- */
   const ASSET_URLS=['vendor/ort/ort.webgpu.min.js','vendor/ort/ort-wasm-simd-threaded.jsep.mjs','vendor/ort/ort-wasm-simd-threaded.jsep.wasm','vendor/upscale/realesr-animevideov3.onnx','upscale-worker.js'];
@@ -421,7 +418,7 @@ const Upscale=(()=>{
     const w=Math.max(1,Math.round(src.width*s)), h=Math.max(1,Math.round(src.height*s));
     if(w>=src.width && h>=src.height) return src;
     const c=document.createElement('canvas'); c.width=w; c.height=h;
-    const x=c.getContext('2d',{alpha:false});
+    const x=ctx2d(c,{alpha:false});
     x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
     x.drawImage(src,0,0,w,h);
     return c;
@@ -429,7 +426,7 @@ const Upscale=(()=>{
 
   function seedWorkCanvas(src, tgt){
     const c=document.createElement('canvas'); c.width=tgt.w; c.height=tgt.h;
-    const x=c.getContext('2d',{alpha:false});
+    const x=ctx2d(c,{alpha:false});
     x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
     x.drawImage(src,0,0,c.width,c.height);
     return c;
@@ -445,8 +442,9 @@ const Upscale=(()=>{
   }
 
   function dropInksForAI(ent){
-    if(ent.inks){ freeCanvas(ent.inks); ent.inks=null; ent.inksKey=null; }
-    if(ent.inksPrev){ for(const pk in ent.inksPrev) freeCanvas(ent.inksPrev[pk]); ent.inksPrev=null; ent.inksPrevKey=null; }
+    const cs=[]; if(ent.inks){ cs.push(ent.inks); ent.inks=null; ent.inksKey=null; }
+    if(ent.inksPrev&&!ent.inksPrevBusy){ cs.push(...Object.values(ent.inksPrev)); ent.inksPrev=null; ent.inksPrevKey=null; }
+    cs.forEach(releaseCanvas);
   }
 
   function sendUpscale(src, opts){
@@ -458,9 +456,10 @@ const Upscale=(()=>{
       const w=feed.width, h=feed.height;
       let img;
       try{ img=feed.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h); }
-      catch(e){ rej(e); return; }
+      catch(e){ if(feed!==src) freeCanvas(feed); rej(e); return; }
+      if(feed!==src) freeCanvas(feed);
       const id=++seq;
-      const job={resolve:res, reject:rej, onTile:o.onTile, prio:o.prio||0, queued:!!o.queued, firstMs:0, tiles:0};
+      const job={id, resolve:res, reject:rej, onTile:o.onTile, prio:o.prio||0, queued:!!o.queued, firstMs:0, tiles:0, page:o.page, ent:o.ent};
       inflight.set(id, job);
       running=true; runningPrio=job.prio; bumpWork(1);
       if(job.prio===0) setProg(0,'1%');
@@ -498,7 +497,7 @@ const Upscale=(()=>{
     const vis=visSrcRange(ent, o);
     try{
       const msg=await sendUpscale(ent.canvas, {
-        cssW:o.cssW, targetW:tgt.w, targetH:tgt.h, prio:o.prio||0, queued:o.queued!==false,
+        cssW:o.cssW, targetW:tgt.w, targetH:tgt.h, prio:o.prio||0, queued:o.queued!==false, page:o.page, ent,
         visY0:vis&&vis.y0, visY1:vis&&vis.y1,
         onTile:m=>{
           nTiles++;
@@ -507,6 +506,10 @@ const Upscale=(()=>{
           if(o.onTile && !paused()) try{ o.onTile(ent, m); }catch(e){}
         }
       });
+      if(msg&&msg.cmd==='cancelled'){
+        if(ent.ai===work){ ent.ai=null; } ent.aiDone=false; releaseCanvas(work);
+        return null;
+      }
       const ms=performance.now()-t0;
       times.aiMs=Math.round((msg&&msg.ms||ms)*10)/10;
       times.firstMs=Math.round((msg&&msg.firstMs||first||0)*10)/10;
@@ -543,8 +546,9 @@ const Upscale=(()=>{
     if(ent.aiDone&&ent.ai&&ent.ai.width>=tgt.w*0.98) { if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
     const k=cacheKey(ent, tgt);
     const cached=memGet(k);
-    if(cached){ ent.ai=cached; if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
-    if(q.some(j=>j.ent===ent)) { if(o.onReady){ const j=q.find(x=>x.ent===ent); if(j){ const prev=j.opts.onReady; j.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{o.onReady(e);}catch(er){} }; j.opts=Object.assign({}, j.opts, o, {onReady:j.opts.onReady}); if(o.prio!=null&&o.prio<j.prio){ j.prio=o.prio; q.sort((a,b)=>a.prio-b.prio); } } } return; }
+    if(cached){ ent.ai=cached; ent.aiDone=true; ent.aiSkip=false; if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
+    if(q.some(j=>j.ent===ent)) { if(o.onReady){ const j=q.find(x=>x.ent===ent); if(j){ const prev=j.opts.onReady; j.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{o.onReady(e);}catch(er){} }; j.opts=Object.assign({}, j.opts, o, {onReady:j.opts.onReady}); if(o.prio!=null&&o.prio<j.prio){ if(o.prio===0&&j.prio>0) visLeft++; j.prio=o.prio; j.opts.prio=o.prio; q.sort((a,b)=>a.prio-b.prio); } } } return; }
+    if(busyJob&&busyJob.ent===ent){ if(o.onReady){ const prev=busyJob.opts.onReady; busyJob.opts.onReady=(e)=>{ try{prev&&prev(e);}catch(er){} try{o.onReady(e);}catch(er){} }; } return; }
     const prio=o.prio!=null?o.prio:0;
     if(prio===0) visLeft++;
     q.push({ent, opts:o, prio});
@@ -552,7 +556,7 @@ const Upscale=(()=>{
     // opportunistic IDB hit without blocking paint
     idbGet(k).then(rec=>canvasFromRec(rec)).then(c=>{
       if(!c||(ent.aiDone&&ent.ai&&ent.ai.width>=tgt.w*0.98)) return;
-      memPut(k,c); ent.ai=c; dropInksForAI(ent);
+      memPut(k,c); ent.ai=c; ent.aiDone=true; ent.aiSkip=false; dropInksForAI(ent);
       const i=q.findIndex(j=>j.ent===ent); if(i>=0){ const job=q.splice(i,1)[0]; if(job.prio===0) visLeft=Math.max(0,visLeft-1); if(job.opts.onReady) try{ job.opts.onReady(ent); }catch(e){} }
     }).catch(()=>{});
     pumpQ();
@@ -574,13 +578,36 @@ const Upscale=(()=>{
     const job=visible||((visLeft<=0)?q[0]:null);
     if(!job) return;
     const ix=q.indexOf(job); if(ix>=0) q.splice(ix,1);
+    busyJob=job;
     startWorker().then(()=>runEnt(job.ent, job.opts)).then(c=>{
+      busyJob=null;
       if(job.opts.onReady) try{ job.opts.onReady(job.ent); }catch(e){}
+      pumpQ();
     }).catch(e=>{
+      busyJob=null;
       if(!times.backend) giveUp(e&&e.message||e);
       else { times.lastWhy=String(e&&e.message||e); pumpQ(); }
     });
   }
+  /* v84: upscale work follows the screen. Queued jobs for pages outside `keep` are dropped and a running one is cancelled
+     (it leaves no half result); jobs for pages on screen move to the front. The progress ring only tracks on-screen pages. */
+  function retarget(keep, vis){
+    if(!keep) return;
+    for(let i=q.length-1;i>=0;i--){ const j=q[i], pg=j.opts&&j.opts.page;
+      if(pg!=null&&!keep.has(+pg)){ q.splice(i,1); if(j.prio===0) visLeft=Math.max(0,visLeft-1); continue; }
+      const want=(vis&&pg!=null&&vis.has(+pg))?0:1;
+      if(want!==j.prio){ if(want===0) visLeft++; else visLeft=Math.max(0,visLeft-1); j.prio=want; j.opts.prio=want; } }
+    q.sort((a,b)=>a.prio-b.prio);
+    inflight.forEach((job,id)=>{ if(job.page!=null&&!keep.has(+job.page)&&!job.cancelSent){ job.cancelSent=true; try{ worker&&worker.postMessage({cmd:'cancel', id}); }catch(e){} } });
+    if(!visLeft&&!q.some(j=>j.prio===0)&&!(running&&runningPrio===0)) hideProg();
+  }
+  function isPending(ent){ return !!(ent&&((busyJob&&busyJob.ent===ent)||q.some(j=>j.ent===ent))); }
+  function debugQueue(){ const cur=(typeof Fit!=='undefined'&&Fit.on)?Fit.window():null; const order=cur?cur.els.map(d=>+d.dataset.p):[];
+    const visIdx=cur&&cur.vis.length?order.indexOf(+cur.vis[0].dataset.p):0, visEnd=cur&&cur.vis.length?order.indexOf(+cur.vis[cur.vis.length-1].dataset.p):0;
+    const dist=p=>{ const i=order.indexOf(+p); return i<0?99:(i<visIdx?visIdx-i:i>visEnd?i-visEnd:0); };
+    const jobs=q.map(j=>({page:j.opts.page, prio:j.prio, d:dist(j.opts.page), state:'queued'}));
+    if(busyJob&&!(busyJob.ent&&busyJob.ent.aiDone)){ let cancelling=false; inflight.forEach(x=>{ if(x.ent===busyJob.ent&&x.cancelSent) cancelling=true; }); if(!cancelling) jobs.push({page:busyJob.opts.page, prio:busyJob.prio, d:dist(busyJob.opts.page), state:'running'}); }
+    const el=progEl(); return {jobs, visLeft, ring:!!(el&&!el.hidden)}; }
 
   function set(next, meta){
     next=String(next||'off');
@@ -658,37 +685,42 @@ const Upscale=(()=>{
     const cssW=half?w*2:w;
     if(active() && !(mode==='ai'&&ent.ai)) ensureSharp(ent);
     const src=Inks.want()?inksOf(ent,cssW):{canvas:baseCanvas(ent)};
-    const shared=src.canvas===ent.canvas||src.canvas===ent.sharp||src.canvas===ent.ai||src.canvas===ent.inks;
-    const c=half?halfCopy(src,half):(fade||(shared&&src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src));
+    // v84: the new bitmap is complete before it goes on screen; the old one stays until then and is released once it's off.
+    // A bitmap that isn't on screen yet is shown as is (no copy), so AI tiles that land later show up live.
+    const c=half?halfCopy(src,half):((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src));
     if(Inks.want()) c.classList.add('inks-baked');
     placeCanvas(c,w,h,align);
     if(fade){
-      const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')];
+      const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')].filter(x=>x!==c);
       c.classList.add('up-in'); d.prepend(c);
       requestAnimationFrame(()=>requestAnimationFrame(()=>c.classList.add('on')));
-      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); }); c.classList.remove('up-in','on'); };
+      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); releaseCanvas(o); }); c.classList.remove('up-in','on'); };
       c.addEventListener('transitionend',done,{once:true});
       setTimeout(done,420);
     }else{
-      d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn').forEach(x=>x.remove());
-      d.prepend(c);
+      const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn')].filter(x=>x!==c);
+      d.prepend(c); olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); });
     }
     if(Inks.want()&&!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors());
-    if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas){
-      const page=String(d.dataset.p);
-      let painted=false;
-      enqueue(ent,{page:+page, cssW, prio:0, el:d, onTile:()=>{
-        if(!d.isConnected||String(d.dataset.p)!==page||isTurning()||!ent.ai) return;
-        if(!painted){ painted=true; paint(d,ent,w,h,align,half,true); }
-        // later tiles blit into the same canvas already on screen
-      }, onReady:()=>{
-        if(!d.isConnected||String(d.dataset.p)!==page||isTurning()) return;
-        if(ent.aiSkip) return;
-        if(!ent.ai) return;
-        if(!painted) paint(d,ent,w,h,align,half,true);
-      }});
-    }
+    if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas) upgrade(d,ent,w,h,align,half);
     return c;
+  }
+  function onScreen(d){ try{ const st=document.getElementById('stage'); if(!st||!st.classList.contains('fitw')) return true; const r=d.getBoundingClientRect(), s=st.getBoundingClientRect(); return r.bottom>s.top&&r.top<s.bottom; }catch(e){ return true; } }
+  // queue the AI upgrade of a page that's showing its plain (or sharpened) bitmap; it swaps in when ready
+  function upgrade(d,ent,w,h,align,half){
+    if(!wantAI()||!ent||!ent.canvas||ent.aiSkip) return;
+    if(ent.aiDone&&ent.ai&&ent.ai.width) return;   // already showing the upscaled page
+    const cssW=half?w*2:w, page=String(d.dataset.p);
+    let painted=false;
+    enqueue(ent,{page:+page, cssW, prio:onScreen(d)?0:1, el:d, onTile:()=>{
+      if(!d.isConnected||String(d.dataset.p)!==page||isTurning()||!ent.ai) return;
+      if(!painted){ painted=true; paint(d,ent,w,h,align,half,true); }
+      // later tiles blit into the same bitmap, which is on screen as is (Inks: rebaked when the run is done)
+    }, onReady:()=>{
+      if(!d.isConnected||String(d.dataset.p)!==page||isTurning()) return;
+      if(ent.aiSkip||!ent.ai||!ent.ai.width) return;
+      if(!painted||Inks.want()||!ent.ai.isConnected) paint(d,ent,w,h,align,half,true);
+    }});
   }
 
   /* ---- iOS-style sliding segmented control (••• menu + Settings) ---- */
@@ -887,5 +919,5 @@ const Upscale=(()=>{
     });
   }
 
-  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, retry:()=>set('ai'), processCanvas, times, userMsg:()=>userMsg, cacheKey, holds:holdsCanvas, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3', displayTarget, isAlreadySharp, hideProg};
+  return {mode:getMode, getMode, active, wantAI, set, ensureSharp, baseCanvas, enqueue, paint, paused, prefetchAI, ensureAssets, forceFallback, retry:()=>set('ai'), processCanvas, times, userMsg:()=>userMsg, cacheKey, holds:holdsCanvas, memCanvases, trimMem, retarget, isPending, upgrade, debugQueue, menuHTML, bindSeg, layoutSeg, placeSeg, segBusy, segStat, syncUI, fallback:()=>fallback, KEY, MODEL:'realesr-animevideov3', displayTarget, isAlreadySharp, hideProg};
 })();

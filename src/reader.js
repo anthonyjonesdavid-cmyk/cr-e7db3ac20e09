@@ -8,14 +8,47 @@ function isTurning(){ return !!(flip||animating||flipBusy); }
 /* ---- bitmap LRU (pixel budget; evicted canvases are zeroed to release memory on iPad) ---- */
 const cache=new Map(); let cachePx=0;
 const pinned=new Set();   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
+/* v84: one budget for every page bitmap: cache layers (base, sharpen, Inks, AI, Inks anchors), on-screen copies and AI results.
+   A canvas is only zeroed (released) once nothing shows or owns it. Before v84 the LRU counted base bitmaps only and zeroed
+   evicted ones even while they were on screen (scroll mode adopts cache bitmaps straight into the page), so pages went white. */
+const CANVAS_BUDGET=IS_IOS? 44e6 : 90e6;   // pixels (~4 bytes each): ~170 MB on iPad
+function entCanvases(e){ const a=[]; if(!e) return a; if(e.canvas) a.push(e.canvas); if(e.inks) a.push(e.inks); if(e.sharp) a.push(e.sharp); if(e.ai) a.push(e.ai); if(e.inksPrev) for(const k in e.inksPrev) if(e.inksPrev[k]) a.push(e.inksPrev[k]); return a; }
+function canvasOwned(c){ for(const e of cache.values()) if(e.canvas===c||e.inks===c||e.sharp===c||e.ai===c||(e.inksPrev&&Object.values(e.inksPrev).includes(c))) return true;
+  return typeof Upscale!=='undefined'&&Upscale.holds(c); }
+function releaseCanvas(c){ if(!c||!(c.width||c.height)||c.isConnected||canvasOwned(c)) return false; freeCanvas(c); return true; }
+function releaseTree(root){ if(root) root.querySelectorAll('canvas').forEach(c=>{ if(!c.isConnected) releaseCanvas(c); }); }
+function liveCanvases(){ const s=new Set(); cache.forEach(e=>entCanvases(e).forEach(c=>s.add(c))); zoomer.querySelectorAll('canvas').forEach(c=>s.add(c));
+  if(typeof Upscale!=='undefined'&&Upscale.memCanvases) Upscale.memCanvases().forEach(c=>s.add(c)); return s; }
+function livePx(){ let n=0; liveCanvases().forEach(c=>{ n+=c.width*c.height; }); return n; }
+function canvasMem(){ const s=liveCanvases(); let px=0; s.forEach(c=>{ px+=c.width*c.height; }); return {bytes:px*4, px, n:s.size, budget:CANVAS_BUDGET*4, cache:cache.size}; }
+/* bring all page bitmaps under the budget: unused AI results, then pages that aren't on screen (oldest first), then
+   intermediate layers of on-screen pages (the sharpen layer under a baked Inks layer), then (scroll mode) off-screen pages' bitmaps */
+let trimming=false;
+function memTrim(hard){ if(trimming) return; trimming=true; try{
+  const lim=hard?CANVAS_BUDGET*0.6:CANVAS_BUDGET; let px=livePx(); if(px<=lim) return;
+  while(px>lim&&typeof Upscale!=='undefined'&&Upscale.trimMem&&Upscale.trimMem()) px=livePx();
+  for(const [k,e] of [...cache]){ if(px<=lim) break; if(pinned.has(k)) continue; cache.delete(k); cachePx-=e.px; freeEntry(e); px=livePx(); }
+  for(const e of cache.values()){ if(px<=lim) break; const under=(Inks.want()&&e.inks)||(typeof Upscale!=='undefined'&&Upscale.wantAI()&&e.ai&&e.aiDone&&e.ai.width);
+    if(under&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); px=livePx(); } }
+  if(px>lim&&Fit.on) Fit.shed(lim);
+} finally{ trimming=false; } }   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
-function freeEntry(e){ if(!e) return; freeCanvas(e.canvas); if(e.inks){ freeCanvas(e.inks); e.inks=null; e.inksKey=null; } if(e.inksPrev){ for(const k in e.inksPrev) freeCanvas(e.inksPrev[k]); e.inksPrev=null; e.inksPrevKey=null; } if(e.sharp){ if(!(typeof Upscale!=='undefined'&&Upscale.holds(e.sharp))) freeCanvas(e.sharp); e.sharp=null; e.sharpKey=null; } if(e.ai){ if(!(typeof Upscale!=='undefined'&&Upscale.holds(e.ai))) freeCanvas(e.ai); e.ai=null; } }
+// the entry must already be out of the cache: each layer is released unless it's still on screen or held elsewhere
+function freeEntry(e){ if(!e) return; const cs=entCanvases(e); e.inks=null; e.inksKey=null; e.inksPrev=null; e.inksPrevKey=null; e.sharp=null; e.sharpKey=null; e.ai=null; e.gone=true; cs.forEach(releaseCanvas); }
+// drop an entry's enhanced layers (Inks, anchors, sharpen; AI stays in the upscaler's own cache) but keep the plain page
+function stripEnhanced(e,evenShown){ if(!e) return; const cs=[];
+  if(e.inks&&(evenShown||!e.inks.isConnected)){ cs.push(e.inks); e.inks=null; e.inksKey=null; }
+  if(e.inksPrev&&!e.inksPrevBusy){ cs.push(...Object.values(e.inksPrev)); e.inksPrev=null; e.inksPrevKey=null; }
+  if(e.sharp&&(evenShown||!e.sharp.isConnected)){ cs.push(e.sharp); e.sharp=null; e.sharpKey=null; }
+  if(e.ai&&(evenShown||!e.ai.isConnected)&&e.aiDone){ cs.push(e.ai); e.ai=null; }
+  cs.forEach(releaseCanvas); }
 function cachePut(k,e){ if(cache.has(k)){ freeEntry(e); return cache.get(k); } cache.set(k,e); cachePx+=e.px;
   while(cachePx>CACHE_BUDGET&&cache.size>1){ let evicted=false;
     for(const [ok,oe] of cache){ if(ok===k||pinned.has(ok)) continue; cache.delete(ok); cachePx-=oe.px; freeEntry(oe); evicted=true; break; }
-    if(!evicted) break; } return e; }
+    if(!evicted) break; }
+  const had=pinned.has(k); pinned.add(k); try{ memTrim(); } finally{ if(!had) pinned.delete(k); } return e; }
 function cacheAny(i){ const pre=i+'|'; let best=null; for(const [k,e] of cache) if(k.startsWith(pre)&&(!best||e.px>best.px)) best=e; return best; }
-function cacheClear(){ cache.forEach(e=>freeEntry(e)); cache.clear(); cachePx=0; }
+function cacheClear(){ const all=[...cache.values()]; cache.clear(); cachePx=0; all.forEach(freeEntry); }
 
 /* ---- priority job queue: one pdf.js render at a time, nearest pages first ---- */
 const jobs=new Map(); let running=0;
@@ -26,7 +59,7 @@ function pump(){ if(running>=1) return; let best=null; for(const j of jobs.value
   // v76: no new pdf.js / thumb / Inks work during a turn — neighbours are pre-rendered. Already-started jobs may finish.
   if(isTurning()){ clearTimeout(pumpT); pumpT=setTimeout(pump,90); return; }
   best.started=true; running++; const gen=R.gen;
-  Promise.resolve().then(best.run).then(v=>{ if(gen!==R.gen){ if(v&&v.canvas) freeCanvas(v.canvas); throw {stale:true}; } best.resolve(v); },e=>best.reject(e))
+  Promise.resolve().then(best.run).then(v=>{ if(gen!==R.gen){ if(v&&v.canvas){ for(const [k,e] of cache) if(e===v){ cache.delete(k); cachePx-=e.px; } freeEntry(v); } throw {stale:true}; } best.resolve(v); },e=>best.reject(e))
     .catch(e=>best.reject(e)).finally(()=>{ jobs.delete(best.key); running--; pump(); }); }
 function dropJobs(pred){ for(const [k,j] of jobs) if(!j.started&&pred(j)){ jobs.delete(k); j.reject({stale:true}); } }
 
@@ -100,20 +133,21 @@ const wantHalf=()=>R.fold&&!isLandscape()&&(R.comic.foldPortrait||'half')==='hal
 function placeCanvas(cv,w,h,align){ const ar=cv.width/cv.height; let cw=w,ch=w/ar; if(ch>h){ ch=h; cw=h*ar; }
   cv.style.width=cw+'px'; cv.style.height=ch+'px'; cv.style.top=((h-ch)/2)+'px'; cv.style.left=(align==='r'?w-cw:align==='l'?0:(w-cw)/2)+'px'; }
 function bmpOf(ent){ return ent.canvas||ent; }
-function halfCopy(ent,half){ const src=bmpOf(ent), sw=src.width, sh=src.height, hw=Math.ceil(sw/2), c=document.createElement('canvas'); c.width=hw; c.height=sh;
-  c.getContext('2d',{alpha:false}).drawImage(src,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return c; }
-function copyOf(ent){ const src=bmpOf(ent), c=document.createElement('canvas'); c.width=src.width; c.height=src.height; c.getContext('2d',{alpha:false}).drawImage(src,0,0); return c; }
+function halfCopy(ent,half){ const src=bmpOf(ent), sw=src.width, sh=src.height, hw=Math.ceil(sw/2); if(!(sw*sh)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=hw; c.height=sh;
+  ctx2d(c,{alpha:false}).drawImage(src,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return c; }
+function copyOf(ent){ const src=bmpOf(ent); if(!(src.width*src.height)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; ctx2d(c,{alpha:false}).drawImage(src,0,0); return c; }
 // v76: if the cache bitmap is not already in the DOM, use it directly — a full copy of a 2-up retina page is expensive
-function adoptCanvas(ent){ const src=bmpOf(ent); if(src&&!src.isConnected) return src; return copyOf(ent); }
+function adoptCanvas(ent){ const src=bmpOf(ent); if(!src||!(src.width*src.height)) throw new Error('released bitmap'); if(!src.isConnected) return src; return copyOf(ent); }
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
 function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:align}); if(half) d.dataset.half=half; else delete d.dataset.half; const fw=half?w*2:w;
   const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')&&!d.dataset.interim) return;
+    if(!ent||ent.gone||!ent.canvas||!(ent.canvas.width*ent.canvas.height)) throw new Error('page bitmap was released');   // v84: re-render instead of showing an empty canvas
     d.classList.remove('loading');
     if(typeof Upscale!=='undefined'){ Upscale.paint(d,ent,w,h,align,half,false); return; }
-    d.querySelectorAll('canvas,.phn').forEach(x=>x.remove()); const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
-  const e=cacheGet(keyFor(i,fw,h)); if(e){ show(e); return; }
-  const any=cacheAny(i); if(any){ show(any); d.dataset.interim='1'; }
-  else { d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i+1; d.prepend(ph); }
+    const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); }); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
+  const e=cacheGet(keyFor(i,fw,h)); if(e){ try{ show(e); return; }catch(err){ /* keep what's on screen; render it again below */ } }
+  const any=cacheAny(i); let shown=false; if(any&&any!==e){ try{ show(any); d.dataset.interim='1'; shown=true; }catch(err){} }
+  if(!shown&&!d.querySelector('canvas')){ d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i+1; d.prepend(ph); }
   // v32: an interim (a cached render made for another size/orientation) is only a placeholder: the exact-size render is always requested,
   // and re-requested if its job was dropped, so a visible page can never stay on a lower-resolution bitmap
   const want=(n)=>requestPage(i,fw,h,prio).then(ent=>{ if(d.isConnected&&d.dataset.p==String(i)&&!d.dataset.hi){ show(ent); delete d.dataset.interim; } })
@@ -201,7 +235,7 @@ async function openReader(id,opts={}){ const {push=true}=opts;
 }
 
 function closeReader(){ Bag.finish(true); if(typeof PAGE_RET==='function'){ const f=PAGE_RET; PAGE_RET=null; setTimeout(f,0); } saveNow(); cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } Fit.teardown(); Fit.on=false; Fit.sync(); R.gen++; dropJobs(()=>true); const d=R.doc; R.doc=null; R.comic=null; Wake.sync(); if(typeof Rain!=='undefined') Rain.sync(false); R.views=[]; if(d) d.destroy().catch(()=>{});
-  freeHi(); cacheClear(); R.thumbs.forEach(u=>URL.revokeObjectURL(u)); R.thumbs.clear(); zoomer.replaceChildren(); R.viewEl=null; $('#pages').classList.add('hidden');
+  freeHi(); const oldView=document.createElement('div'); oldView.append(...zoomer.childNodes); cacheClear(); releaseTree(oldView); R.thumbs.forEach(u=>URL.revokeObjectURL(u)); R.thumbs.clear(); zoomer.replaceChildren(); R.viewEl=null; $('#pages').classList.add('hidden');
   readerEl.classList.add('hidden'); $('#shelf').classList.remove('hidden'); renderShelf(); kickBlack(3000); }
 $('#rBack').onclick=()=>{ if(history.state&&history.state.r) history.back(); else { try{history.replaceState(null,'',location.pathname+location.search)}catch(e){} closeReader(); } };
 addEventListener('popstate',()=>{ const m=location.hash.match(/^#\/read\/(.+)$/); if(m){ if(!R.comic||R.comic.id!==m[1]) openReader(m[1],{push:false}); } else if(R.comic) closeReader(); });
@@ -253,7 +287,7 @@ function applyInksFilter(p,pct){
   }
   if(readerEl){ readerEl.style.setProperty('--inks-contrast', inksFmt(p.contrast)); readerEl.style.setProperty('--inks-brightness', inksFmt(p.brightness)); readerEl.style.setProperty('--inks-pct', (pct==null?Math.round(inksClampStrength(Inks.strength())*100):pct)+'%'); }
 }
-function dropInksCache(){ cache.forEach(e=>{ if(e.inks){ freeCanvas(e.inks); e.inks=null; e.inksKey=null; } }); }
+function dropInksCache(){ cache.forEach(e=>{ if(e.inks){ const c=e.inks; e.inks=null; e.inksKey=null; releaseCanvas(c); } }); }
 function inksParams(){ const f=document.getElementById('crInks'), u=f&&f.querySelector('feComposite[result="unsharp"]'), b=f&&f.querySelector('feGaussianBlur');
   const k3=u?parseFloat(u.getAttribute('k3')):-4, sig=b?parseFloat(String(b.getAttribute('stdDeviation')||'1.2').split(/\s+/)[0]):1.2;
   const r=f&&f.querySelector('feComponentTransfer[result="ink"] feFuncR');
@@ -272,7 +306,7 @@ function inksBlur(src,dst,w,h,kern,horiz){ const {k,r}=kern;
   if(horiz){ for(let y=0;y<h;y++){ const row=y*w; for(let x=0;x<w;x++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let xx=x+i; if(xx<0)xx=0; else if(xx>=w)xx=w-1; acc+=src[row+xx]*k[j]; } dst[row+x]=acc; } } }
   else { for(let x=0;x<w;x++){ for(let y=0;y<h;y++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let yy=y+i; if(yy<0)yy=0; else if(yy>=h)yy=h-1; acc+=src[yy*w+x]*k[j]; } dst[y*w+x]=acc; } } } }
 function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src.height, out=document.createElement('canvas'); out.width=w; out.height=h;
-  const ctx=out.getContext('2d',{alpha:false,willReadFrequently:true}); ctx.drawImage(src,0,0);
+  if(!(w*h)) throw new Error('released bitmap'); const ctx=ctx2d(out,{alpha:false,willReadFrequently:true}); ctx.drawImage(src,0,0);
   const img=ctx.getImageData(0,0,w,h), d=img.data, n=w*h, g=new Float32Array(n), tmp=new Float32Array(n), blur=new Float32Array(n);
   for(let i=0,p=0;p<n;i+=4,p++) g[p]=(0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])*(1/255);
   const kern=inksKernel(sigmaCss*(cssW>0?w/cssW:1)); inksBlur(g,tmp,w,h,kern,true); inksBlur(tmp,blur,w,h,kern,false);
@@ -281,11 +315,12 @@ function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src
     let v=m*sharp+(1-m)*gv; if(v<0)v=0; else if(v>1)v=1; const t=tone(v)*255; d[i]=d[i+1]=d[i+2]=t; d[i+3]=255; }
   ctx.putImageData(img,0,0); return out; }
 function inksBase(ent){ return (typeof Upscale!=='undefined'&&Upscale.baseCanvas(ent))||ent.canvas; }
+// v84: the sharpen layer under a baked Inks layer may have been shed for memory; bring it back before a rebake
+function inksSrcForBake(ent){ if(typeof Upscale!=='undefined'&&Upscale.active()&&!(ent.sharp&&ent.sharp.width)) try{ Upscale.ensureSharp(ent); }catch(e){} return inksBase(ent); }
 function inksOf(ent,cssW){ const src=inksBase(ent), p=inksParams(), key=p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+src.width+'x'+src.height;
   if(ent.inks&&ent.inksKey===key) return {canvas:ent.inks};
   if(Inks._deferBake) return ent.inks?{canvas:ent.inks}:{canvas:src};
-  if(ent.inks) freeCanvas(ent.inks);
-  ent.inks=bakeInksCanvas(src,cssW,p.amount,p.sigmaCss,inksToneFn(p)); ent.inksKey=key; return {canvas:ent.inks}; }
+  const old=ent.inks; ent.inks=bakeInksCanvas(inksSrcForBake(ent),cssW,p.amount,p.sigmaCss,inksToneFn(p)); ent.inksKey=key; releaseCanvas(old); return {canvas:ent.inks}; }
 
 /* v73: process RGBA in a worker so a full-quality bake does not stall the slider */
 const INKS_PROCESS_SRC=String.raw`const INKS_MASK=[1,1,1,1,0.67,0,0,0,0,0,0];
@@ -341,7 +376,7 @@ function readCanvasData(src){
 function afterFrame(){ return new Promise(r=>requestAnimationFrame(()=>r())); }
 function canvasFromBuf(buffer,width,height){
   const out=document.createElement('canvas'); out.width=width; out.height=height;
-  out.getContext('2d',{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0); return out;
+  ctx2d(out,{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0); return out;
 }
 function toneFn(tbl){ return x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }; }
 function bakeInksAsync(src,cssW,amount,sigmaCss,toneArr){
@@ -453,15 +488,17 @@ const Inks={
     if(ent.inksPrev&&ent.inksPrevKey===key) return;
     const src=src0, max=720, scale=Math.min(1, max/Math.max(src.width,src.height));
     let small=src, own=false;
+    if(!(src.width*src.height)) return;
     if(scale<1){ small=document.createElement('canvas'); small.width=Math.max(1,Math.round(src.width*scale)); small.height=Math.max(1,Math.round(src.height*scale));
-      small.getContext('2d',{alpha:false}).drawImage(src,0,0,small.width,small.height); own=true; }
+      own=true; try{ ctx2d(small,{alpha:false}).drawImage(src,0,0,small.width,small.height); }catch(e){ freeCanvas(small); return; } }
     const prevCss=cssW*(small.width/src.width);
     const jobs=[{k:0,s:0},{k:50,s:0.5},{k:100,s:1}].map(({k,s})=>{ const p=inksStrengthParams(s); return {k, amount:p.amount, sigmaCss:p.sigmaCss, tone:p.tone}; });
     try{
       const parts=await bakeInksManyAsync(small,prevCss,jobs);
       if(own) freeCanvas(small);
-      if(ent.inksPrev){ for(const k in ent.inksPrev) freeCanvas(ent.inksPrev[k]); }
-      ent.inksPrev={}; parts.forEach(({k,c})=>{ ent.inksPrev[k]=c; }); ent.inksPrevKey=key;
+      const oldPrev=ent.inksPrev?Object.values(ent.inksPrev):[];
+      ent.inksPrev={}; parts.forEach(({k,c})=>{ ent.inksPrev[k]=c; }); ent.inksPrevKey=key; oldPrev.forEach(releaseCanvas);
+      if(ent.gone){ const cs=Object.values(ent.inksPrev); ent.inksPrev=null; cs.forEach(releaseCanvas); return; }
       if(this._drag||this._deferBake) requestAnimationFrame(()=>this.showPreview(this.strength()));
     }catch(e){ if(own) freeCanvas(small); }
   },
@@ -482,10 +519,11 @@ const Inks={
       const key=p.amount+'|'+p.sigmaCss+'|tbl:'+p.toneStr+'|'+cssW+'|'+src.width+'x'+src.height;
       if(!(ent.inks&&ent.inksKey===key)){
         let baked=null;
-        try{ baked=await bakeInksAsync(src,cssW,p.amount,p.sigmaCss,p.tone); }catch(e){ const tbl=p.tone; baked=bakeInksCanvas(src,cssW,p.amount,p.sigmaCss,x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }); }
+        const bsrc=inksSrcForBake(ent);
+        try{ baked=await bakeInksAsync(bsrc,cssW,p.amount,p.sigmaCss,p.tone); }catch(e){ const tbl=p.tone; baked=bakeInksCanvas(bsrc,cssW,p.amount,p.sigmaCss,x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }); }
         if(this._gen!==gen){ if(baked) freeCanvas(baked); return; }
-        if(ent.inks) freeCanvas(ent.inks);
-        ent.inks=baked; ent.inksKey=key;
+        if(ent.gone){ releaseCanvas(baked); continue; }
+        const was=ent.inks; ent.inks=baked; ent.inksKey=key; releaseCanvas(was);
       }
       if(!this._drag) this.swapPage(d, ent, cssW);
     }
@@ -497,7 +535,7 @@ const Inks={
     placeCanvas(c,w||d.clientWidth,h||d.clientHeight,align);
     const old=d.querySelector('canvas.inks-baked');
     d.prepend(c);
-    if(old&&old!==c){ old.remove(); freeCanvas(old); }
+    if(old&&old!==c){ old.remove(); releaseCanvas(old); }
   }
 };
 Inks.sync();
@@ -518,7 +556,7 @@ Inks.sync();
 /* ================= v63: Fit width (continuous vertical scroll) ================= */
 /* v67: 1-up splits a wide scanned two-page image into halves, each at full width */
 const Fit={
-  on:false, cur:0, curH:null, io:null, lock:false,
+  on:false, cur:0, curH:null, io:null, lock:false, pins:new Set(), _trimRaf:0, KEEP:2,
   want(){ return store.get('fitWidth',false)===true; },
   wantSingle(){ return store.get('fitSingle',false)===true; },
   isWide(i){ return i<R.n&&(R.aspects[i]||0)>SPREAD_AR; },
@@ -548,18 +586,18 @@ const Fit={
   leave(){ const keep=this.cur; this.teardown(); this.on=false;
     R.spread=wantSpread(); R.half=wantHalf(); buildViews(); R.vi=clamp(viewOfPage(keep,this.curH),0,R.views.length-1);
     renderView(); this.sync(); },
-  teardown(){ if(this.io){ this.io.disconnect(); this.io=null; } stage.classList.remove('fitw'); if(this._onScroll) stage.removeEventListener('scroll',this._onScroll); this.lock=false; },
+  teardown(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._trimRaf){ cancelAnimationFrame(this._trimRaf); this._trimRaf=0; } this.pins.forEach(k=>pinned.delete(k)); this.pins.clear(); stage.classList.remove('fitw'); if(this._onScroll) stage.removeEventListener('scroll',this._onScroll); this.lock=false; },
   build(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._onScroll) stage.removeEventListener('scroll',this._onScroll);
     stage.classList.add('fitw'); zoomer.style.transform=''; zoomer.classList.remove('anim');
     const view=document.createElement('div'); view.className='view strip';
     this.items().forEach(({p:i,h})=>{ const r=this.sizeOf(i,h), d=document.createElement('div'); d.className='pg loading'; d.dataset.p=i; if(h) d.dataset.half=h;
       d.style.width=r.w+'px'; d.style.height=r.h+'px';
       const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i===R.n?'':this.labelOf(i,h); d.appendChild(ph); view.appendChild(d); });
-    zoomer.replaceChildren(view); R.viewEl=view;
+    const oldView=R.viewEl; zoomer.replaceChildren(view); R.viewEl=view; releaseTree(oldView);
     this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting) this.fill(en.target); else this.vacate(en.target); }),{root:stage,rootMargin:'120% 0px',threshold:0});
     view.querySelectorAll('.pg').forEach(d=>this.io.observe(d));
     this._onScroll=()=>this.onScroll(); stage.addEventListener('scroll',this._onScroll,{passive:true});
-    this.lock=true; const el=this.el(this.cur,this.curH); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); },
+    this.lock=true; const el=this.el(this.cur,this.curH); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); this.trimSoon(); },
   relayout(){ if(!this.on||!R.viewEl) return;
     const want=this.items(), have=[...R.viewEl.querySelectorAll('.pg')].map(d=>({p:+d.dataset.p,h:d.dataset.half||null}));
     const same=want.length===have.length&&want.every((x,i)=>x.p===have[i].p&&(x.h||null)===(have[i].h||null));
@@ -568,16 +606,50 @@ const Fit={
     want.forEach(({p:i,h})=>{ const d=this.el(i,h), r=this.sizeOf(i,h); if(!d) return; d.style.width=r.w+'px'; d.style.height=r.h+'px'; const cv=d.querySelector('canvas:not(.tile)'); if(cv) placeCanvas(cv,r.w,r.h,'c'); });
     this.lock=true; const n=this.el(this.cur,this.curH); if(n) stage.scrollTop=n.offsetTop+frac*n.offsetHeight; this.lock=false; this.fillVisible(); updateChrome(); },
   fill(d){ if(!d||!d.isConnected) return; const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h);
-    if(d.dataset.w==String(r.w)&&d.dataset.h==String(r.h)&&d.querySelector('canvas')&&!d.dataset.interim&&!d.classList.contains('loading')) return;
+    if(!this.inKeep(d)) return;   // v84: only pages near the screen hold bitmaps
+    const cv=d.querySelector('canvas:not(.tile)');
+    if(d.dataset.w==String(r.w)&&d.dataset.h==String(r.h)&&cv&&cv.width>0&&!d.dataset.interim&&!d.classList.contains('loading')) return;
     fillPage(d,i,r.w,r.h,'c',0,h); },
   vacate(d){ if(!d||(+d.dataset.p===this.cur&&(d.dataset.half||null)===(this.curH||null))) return;
-    d.querySelectorAll('canvas,.phn').forEach(x=>{ if(x.tagName==='CANVAS') freeCanvas(x); x.remove(); });
+    if(!d.querySelector('canvas')&&d.classList.contains('loading')) return;
+    const gone=[...d.querySelectorAll('canvas,.phn,.inks-prev')]; gone.forEach(x=>x.remove()); gone.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); else releaseTree(x); }); d.classList.remove('inks-live');
     delete d.dataset.interim; delete d.dataset.hi; delete d.dataset.w; delete d.dataset.h;
     d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=(+d.dataset.p===R.n)?'':this.labelOf(+d.dataset.p,d.dataset.half||null); d.prepend(ph); },
   fillVisible(){ if(!R.viewEl) return; const y0=stage.scrollTop, y1=y0+stage.clientHeight, pad=stage.clientHeight*1.2;
+    this.window();
     R.viewEl.querySelectorAll('.pg').forEach(d=>{ const t=d.offsetTop, b=t+d.offsetHeight; if(b>=y0-pad&&t<=y1+pad) this.fill(d); }); },
+  /* ---- v84: bounded memory in continuous scroll ----
+     visible pages are pinned in the bitmap cache; pages within KEEP of the screen keep their bitmaps (and enhanced layers);
+     everything further away is released and re-rendered on return. Upscale work follows the screen. */
+  window(){ const out={vis:[],keep:new Set(),lo:0,hi:-1,els:[]}; if(!R.viewEl) return out;
+    const els=[...R.viewEl.querySelectorAll('.pg')], y0=stage.scrollTop, y1=y0+stage.clientHeight; out.els=els;
+    let a=-1,b=-1; els.forEach((d,i)=>{ const t=d.offsetTop, bt=t+d.offsetHeight; if(bt>y0&&t<y1){ out.vis.push(d); if(a<0) a=i; b=i; } });
+    if(a<0){ const k=Math.max(0,els.indexOf(this.el(this.cur,this.curH))); a=b=k; }
+    out.lo=Math.max(0,a-this.KEEP); out.hi=Math.min(els.length-1,b+this.KEEP);
+    for(let i=out.lo;i<=out.hi;i++) out.keep.add(els[i]);
+    this._win=out; return out; },
+  inKeep(d){ const w=this._win; if(!w||!w.els.length||!w.els[0].isConnected) return true; if(!w.els.includes(d)) return true; return w.keep.has(d); },
+  keyOf(d){ const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h); return keyFor(i,h?r.w*2:r.w,r.h); },
+  trimSoon(){ if(!this._trimRaf) this._trimRaf=requestAnimationFrame(()=>{ this._trimRaf=0; this.trim(); }); },
+  trim(){ if(!this.on||!R.viewEl) return; const w=this.window();
+    this.pins.forEach(k=>pinned.delete(k)); this.pins.clear();
+    w.vis.forEach(d=>{ const k=this.keyOf(d); this.pins.add(k); pinned.add(k); });
+    const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p));
+    w.els.forEach(d=>{ if(!w.keep.has(d)&&(d.querySelector('canvas')||d.dataset.interim)) this.vacate(d); });
+    cache.forEach(e=>{ if(e.page!=null&&!keepP.has(e.page)) stripEnhanced(e); });
+    if(typeof Upscale!=='undefined'){ Upscale.retarget(keepP,visP);
+      if(Upscale.wantAI()&&!Upscale.paused()) w.vis.forEach(d=>{ const ent=Inks.entryOf(d); if(ent&&ent.canvas&&ent.canvas.width&&!ent.aiSkip&&!(ent.aiDone&&ent.ai&&ent.ai.width)&&!Upscale.isPending(ent)&&d.querySelector('canvas')&&!d.dataset.interim) Upscale.upgrade(d,ent,+d.dataset.w||d.clientWidth,+d.dataset.h||d.clientHeight,d.dataset.a||'c',d.dataset.half||null); }); }
+    const y0=stage.scrollTop, y1=y0+stage.clientHeight, pad=stage.clientHeight*1.2;
+    w.keep.forEach(d=>{ const t=d.offsetTop, b=t+d.offsetHeight; if(b>=y0-pad&&t<=y1+pad) this.fill(d); });
+    memTrim(); },
+  // memory is still over budget: release off-screen pages' bitmaps, farthest from the screen first
+  shed(lim){ if(!R.viewEl) return; const w=this._win&&this._win.els.length&&this._win.els[0].isConnected?this._win:this.window(); const vis=new Set(w.vis);
+    const mid=w.vis.length?w.els.indexOf(w.vis[0]):0;
+    const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
+    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p; for(const [k,e] of [...cache]) if(e.page===p&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); } this.vacate(d); }
+    cache.forEach(e=>{ if(livePx()>lim&&!e.gone) stripEnhanced(e,true); }); },
   onScroll(){ if(this.lock||!this.on||!R.viewEl) return;
-    hideUI();   // v64: scrolling the issue hides the bars (programmatic scrolls run under this.lock and never reach here)
+    hideUI(); this.trimSoon();   // v64: scrolling the issue hides the bars (programmatic scrolls run under this.lock and never reach here)
     const y=stage.scrollTop+Math.min(56,stage.clientHeight*.1);
     let cur=null; R.viewEl.querySelectorAll('.pg').forEach(d=>{ if(d.offsetTop<=y) cur=d; });
     if(!cur) return; const p=+cur.dataset.p, h=cur.dataset.half||null; if(p===this.cur&&(h||null)===(this.curH||null)) return;

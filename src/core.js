@@ -77,12 +77,14 @@ async function renderToCanvas(page,maxW,maxH,dpr,maxPx){
   const vp1=page.getViewport({scale:1});
   let s=Math.min(maxW/vp1.width,maxH/vp1.height)*dpr; const px=vp1.width*s*vp1.height*s; if(px>maxPx) s*=Math.sqrt(maxPx/px);
   const vp=page.getViewport({scale:s}); const c=document.createElement('canvas'); c.width=Math.max(1,Math.floor(vp.width)); c.height=Math.max(1,Math.floor(vp.height));
-  const ctx=c.getContext('2d',{alpha:false}); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
+  const ctx=ctx2d(c,{alpha:false}); ctx.fillStyle='#fff'; ctx.fillRect(0,0,c.width,c.height);
   await page.render({canvasContext:ctx,viewport:vp,intent:'display'}).promise;
   return c;
 }
 const toBlob=(c,q=.8)=>new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',q));
 const freeCanvas=c=>{ if(c){ c.width=0; c.height=0; } };
+// v84: WebKit returns no context once total canvas memory is full; trim the reader's bitmaps and retry once instead of showing an empty canvas
+function ctx2d(c,opts){ let x=c.getContext('2d',opts); if(!x&&typeof memTrim==='function'){ try{ memTrim(true); }catch(e){} x=c.getContext('2d',opts); } if(!x) throw new Error('canvas memory is full'); return x; }
 
 
 /* ================= covers: wide-spread detection, half pick, black-margin trim ================= */

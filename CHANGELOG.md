@@ -1,5 +1,12 @@
 # Comic Shelf: change log
 
+## cr-v84 — 2026-12-01
+
+- **Pages no longer turn white while you scroll.** In vertical scroll (Fit width), pages could go to plain white rectangles a few seconds into a scroll and stay that way, with the sharpness ring spinning in the corner. Cause: scroll mode puts the cached page bitmap straight on screen, but the bitmap cache only counted the plain page (not the Sharpen, Inks and AI layers) and, in scroll mode, protected none of the pages on screen. As new pages rendered it evicted older ones and zeroed their canvases (to free iPad memory) while they were still showing, so the canvas's white background showed through; the page was never redrawn because it still "had" a canvas. Meanwhile the uncounted layers pushed total canvas memory past what WebKit allows (about 400 MB in a test run before the fix), which blanks or kills canvases on its own.
+- Now: a canvas is only released once nothing shows it or holds it. Every page bitmap (plain page, Sharpen, Inks, AI, Inks anchors, on-screen copies, AI results) counts toward one budget (about 170 MB on iPad); the pages on screen are always kept; pages more than two away from the screen give up their bitmaps and are re-rendered when you come back. A new or upgraded version only replaces what's on screen once it's fully drawn. If WebKit refuses a new canvas, the reader frees memory and retries instead of showing an empty one.
+- AI upscale follows the screen: queued work for pages you've scrolled past is dropped, a run in progress for one is cancelled (no half result kept), pages on screen go first, and the progress ring only tracks pages on screen. AI tiles now show up live on the page as they finish.
+- New suite `test/e2e_v84.py` (44-page comic `testpdfs/Long_Scroll_01.pdf` from `test/gen_long_scroll.py`).
+
 ## cr-v83 — 2026-11-30
 
 - **The opening grid flies off like it used to.** The v81 “covers land on the shelf” exit is gone: every cover flies outward again, the same way it did in v80 and earlier (about 700ms, easing out, with a little stagger and spin). The v81 flicker fix is kept — the grid stays on a black backdrop until every cover is decoded, then appears in one frame and does not change image until the fly-out; `will-change` is not cleared mid-flight; Home is measured off-screen and only revealed once the fly-out has started, so it cannot flash through. The v75 smoothness and no-adjacent-duplicate placement are unchanged. Home’s layout is unchanged. New suite `test/e2e_v83.py`; v81 landing assertions were updated for the revert.
