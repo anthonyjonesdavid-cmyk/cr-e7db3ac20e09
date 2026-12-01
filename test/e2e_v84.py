@@ -2,8 +2,7 @@
 python3 test/e2e_v84.py [webkit]  (server on 127.0.0.1:8823)
 
 iPad Air 13 portrait (1024x1366 CSS @2x, iPad UA so the iOS budgets apply), Fit width (vertical scroll),
-Inks on, Upscale Sharpen and AI. AI uses a stub worker (same message protocol as upscale-worker.js,
-nearest-neighbour 4x, ~40ms per tile, honours cancel) so the run is fast and deterministic.
+Inks on and off. (Page sharpness / AI upscale was removed in cr-v87; those scenarios are no longer run.)
 Every canvas the page creates is tracked; "canvas memory" = sum of width*height*4 over canvases not yet released
 (conservative: like WebKit, garbage that hasn't been collected still counts).
 """
@@ -48,33 +47,6 @@ TRACK=r"""
     }
     const x=gc.call(this,type,opts); if(x) this.__crHasCtx=1; return x;
   };
-})();
-"""
-
-FAKE_AI=r"""
-(function(){
-  const code=`
-    let cancel=null;
-    self.onmessage=async ev=>{ const m=ev.data||{};
-      if(m.cmd==='init'){ setTimeout(()=>self.postMessage({cmd:'ready',backend:'wasm'}),30); return; }
-      if(m.cmd==='cancel'){ cancel=m.id!=null?m.id:true; return; }
-      if(m.cmd==='upscale'){ cancel=null; const W=m.width|0,H=m.height|0,src=new Uint8ClampedArray(m.rgba),TILE=m.tile||160,t0=performance.now();
-        const tiles=[]; for(let y=0;y<H;y+=TILE) for(let x=0;x<W;x+=TILE) tiles.push({x,y});
-        let done=0,first=0;
-        for(const t of tiles){
-          await new Promise(r=>setTimeout(r,40));
-          if(cancel===m.id||cancel===true){ self.postMessage({cmd:'cancelled',id:m.id,frac:done/tiles.length,tiles:done,ms:performance.now()-t0,backend:'wasm'}); return; }
-          const tw=Math.min(TILE,W-t.x), th=Math.min(TILE,H-t.y), ow=tw*4, oh=th*4, out=new Uint8ClampedArray(ow*oh*4);
-          for(let yy=0;yy<oh;yy++){ const sy=t.y+(yy>>2); for(let xx=0;xx<ow;xx++){ const sx=t.x+(xx>>2), s=(sy*W+sx)*4, d=(yy*ow+xx)*4; out[d]=src[s]; out[d+1]=src[s+1]; out[d+2]=src[s+2]; out[d+3]=255; } }
-          done++; if(done===1) first=performance.now()-t0;
-          self.postMessage({cmd:'tile',id:m.id,x:t.x*4,y:t.y*4,width:ow,height:oh,rgba:out.buffer,frac:done/tiles.length,firstMs:first,outW:W*4,outH:H*4},[out.buffer]);
-        }
-        self.postMessage({cmd:'done',id:m.id,width:W*4,height:H*4,tiles:tiles.length,firstMs:first,ms:performance.now()-t0,backend:'wasm'});
-      } };`;
-  const url=URL.createObjectURL(new Blob([code],{type:'text/javascript'}));
-  const Orig=window.Worker; window.__crAiJobs=0;
-  window.Worker=function(u,o){ if(String(u).indexOf('upscale-worker')>=0){ window.__crAiJobs++; return new Orig(url); } return new Orig(u,o); };
-  window.Worker.prototype=Orig.prototype;
 })();
 """
 
@@ -129,15 +101,14 @@ def dismiss(pg):
     pg.wait_for_function("!document.getElementById('splash')||document.getElementById('splash').classList.contains('fly')||document.getElementById('splash').classList.contains('out')")
     pg.wait_for_timeout(120)
 
-def set_prefs(pg, inks=True, upscale='sharpen'):
+def set_prefs(pg, inks=True):
     pg.evaluate("""(o)=>{
       localStorage.setItem('cr.pageTurn', JSON.stringify('swipe'));
       localStorage.setItem('cr.inks', JSON.stringify(!!o.inks));
       localStorage.setItem('cr.inksStrength', JSON.stringify(0.5));
       localStorage.setItem('cr.fitWidth', JSON.stringify(true));
       localStorage.setItem('cr.fitSingle', JSON.stringify(false));
-      localStorage.setItem('cr.upscale', JSON.stringify(o.upscale));
-    }""", {'inks':inks,'upscale':upscale})
+    }""", {'inks':inks})
 
 def close_reader(pg):
     pg.evaluate("()=>{ const b=document.getElementById('rBack'); if(b&&!document.getElementById('reader').classList.contains('hidden')) b.click(); }")
@@ -166,9 +137,9 @@ def summarize(run):
     return {'frames':run['frames'],'n':len(s),'by':by,'white_pages':sorted({x['p'] for x in whites})[:20],
             'white_why':sorted({x.get('why','') for x in whites}),'peakMB':round(run['peak']/1048576,1),'peakLiveMB':round(run['peakLive']/1048576,1)}
 
-def scenario(pg, label, upscale, inks=True, step=110, every=3, shot=None):
-    set_prefs(pg, inks=inks, upscale=upscale); open_c(pg)
-    pg.evaluate(f"()=>window.__cr.upscale.set('{upscale}')")
+def scenario(pg, label, inks=True, step=110, every=3, shot=None):
+    set_prefs(pg, inks=inks); open_c(pg)
+    if inks: pg.evaluate("()=>{ if(window.__cr.inks&&window.__cr.inks.set) window.__cr.inks.set(true); }")
     to_top(pg); pg.wait_for_timeout(1500)
     down=pg.evaluate(f"()=>window.__crScrollRun(1,{step},{every})")
     sd=summarize(down); print(label,'DOWN',json.dumps(sd),json.dumps(down.get('whites')),flush=True)
@@ -186,7 +157,7 @@ def scenario(pg, label, upscale, inks=True, step=110, every=3, shot=None):
     up=pg.evaluate(f"()=>window.__crScrollRun(-1,{step},{every})")
     su=summarize(up); print(label,'UP',json.dumps(su),json.dumps(up.get('whites')),flush=True)
     top=settle_check(pg)
-    q=pg.evaluate("()=>window.__cr.upscale.debugQueue?window.__cr.upscale.debugQueue():null")
+    q=None
     notes[label]={'down':sd,'up':su,'end':end,'top':top,'queue':q}
     return sd, su, end, top, q
 
@@ -195,7 +166,7 @@ with sync_playwright() as p:
     def new_ctx(limit=None):
         ctx=b.new_context(viewport={'width':1024,'height':1366}, has_touch=True, device_scale_factor=2)
         ctx.add_init_script("window.__crNoScan=true; window.__crNoBag=true;")
-        ctx.add_init_script(IPAD); ctx.add_init_script(TRACK); ctx.add_init_script(FAKE_AI); ctx.add_init_script(SAMPLE_JS)
+        ctx.add_init_script(IPAD); ctx.add_init_script(TRACK); ctx.add_init_script(SAMPLE_JS)
         if limit: ctx.add_init_script(f"window.__crCanvasLimit={int(limit)};")
         pg=ctx.new_page()
         pg.on('pageerror', lambda e: errors.append(str(e)) if 'access control checks' not in str(e).lower() and 'cross-origin' not in str(e).lower() else None)
@@ -208,38 +179,17 @@ with sync_playwright() as p:
     n=pg.evaluate("()=>window.__cr.comics.find(c=>c.title===%r).pages"%TITLE)
     ok('test comic has 40+ pages', n>=40, n)
 
-    # ---- Sharpen + Inks ----
-    sd,su,end,top,q=scenario(pg,'SHARPEN','sharpen',shot=os.path.join(SH,'webkit-v84-scroll-sharpen-inks.png'))
-    ok('Sharpen+Inks, fast scroll down: no page on screen is ever blank white', sd['by'].get('white',0)==0, sd)
-    ok('Sharpen+Inks, fast scroll back up: no page on screen is ever blank white', su['by'].get('white',0)==0, su)
-    ok('Sharpen+Inks: pages on screen show art once the scroll stops (bottom and top)',
+    # ---- Inks on ----
+    sd,su,end,top,q=scenario(pg,'INKS',inks=True,shot=os.path.join(SH,'webkit-v84-scroll-inks.png'))
+    ok('Inks, fast scroll down: no page on screen is ever blank white', sd['by'].get('white',0)==0, sd)
+    ok('Inks, fast scroll back up: no page on screen is ever blank white', su['by'].get('white',0)==0, su)
+    ok('Inks: pages on screen show art once the scroll stops (bottom and top)',
        end and all(x['state']=='art' for x in end) and top and all(x['state']=='art' for x in top), {'end':end,'top':top})
-    ok(f'Sharpen+Inks: canvas memory stays under {BUDGET_MB} MB the whole time', max(sd['peakMB'],su['peakMB'])<BUDGET_MB, {'down':sd['peakMB'],'up':su['peakMB']})
+    ok(f'Inks: canvas memory stays under {BUDGET_MB} MB the whole time', max(sd['peakMB'],su['peakMB'])<BUDGET_MB, {'down':sd['peakMB'],'up':su['peakMB']})
 
-    # ---- AI + Inks (stub worker) ----
-    sd,su,end,top,q=scenario(pg,'AI','ai',shot=os.path.join(SH,'webkit-v84-scroll-ai-inks.png'))
-    ok('AI+Inks, fast scroll down: no page on screen is ever blank white', sd['by'].get('white',0)==0, sd)
-    ok('AI+Inks, fast scroll back up: no page on screen is ever blank white', su['by'].get('white',0)==0, su)
-    ok('AI+Inks: pages on screen show art once the scroll stops (bottom and top)',
-       end and all(x['state']=='art' for x in end) and top and all(x['state']=='art' for x in top), {'end':end,'top':top})
-    ok(f'AI+Inks: canvas memory stays under {BUDGET_MB} MB the whole time', max(sd['peakMB'],su['peakMB'])<BUDGET_MB, {'down':sd['peakMB'],'up':su['peakMB']})
-    ok('AI work follows the screen: after the scroll, no queued or running AI job is for a page more than 2 away',
-       q is not None and all(abs(j.get('d',99))<=2 for j in (q.get('jobs') or [])), q)
-
-    # AI really ran on tall (soft) pages, and the upgraded page swaps in without a blank frame
-    ai=pg.evaluate("""async()=>{
-      const st=document.getElementById('stage'); const d=document.querySelector('#stage.fitw .pg[data-p="10"]');
-      st.scrollTop=d.offsetTop; const seen=[]; const t0=performance.now();
-      while(performance.now()-t0<6000){ await new Promise(r=>requestAnimationFrame(r)); const s=window.__crSample().filter(x=>x.p===10)[0]; if(s) seen.push(s.state+(s.cw?':'+s.cw:'')); }
-      const t=window.__cr.upscale.times;
-      return {seen:[...new Set(seen)], white:seen.filter(x=>x.startsWith('white')).length, frames:seen.length, outW:t.outW, skipped:t.skipped};
-    }""")
-    print('AI SWAP', json.dumps(ai), flush=True)
-    ok('AI upgrade swaps in over the plain page with no blank frame (stub worker)', ai['white']==0 and ai['frames']>=4 and any(x.startswith('art:2048') for x in ai['seen']), ai)
-
-    # ---- Off + Inks and plain Off (regression guard) ----
-    sd,su,end,top,q=scenario(pg,'OFF','off',inks=False)
-    ok('Upscale Off, no Inks: no blank white pages while scrolling, memory bounded',
+    # ---- Inks off (regression guard) ----
+    sd,su,end,top,q=scenario(pg,'OFF',inks=False)
+    ok('Inks off: no blank white pages while scrolling, memory bounded',
        sd['by'].get('white',0)==0 and su['by'].get('white',0)==0 and max(sd['peakMB'],su['peakMB'])<BUDGET_MB, {'down':sd,'up':su})
 
     # Inks slider still works after the change (bake reaches the visible page)
@@ -249,7 +199,7 @@ with sync_playwright() as p:
 
     # ---- WebKit canvas-limit emulation: total canvas memory capped at 160 MB (getContext returns null past it) ----
     ctx, pg = new_ctx(limit=160*1048576)
-    sd,su,end,top,q=scenario(pg,'LIMIT','sharpen',step=140,every=3)
+    sd,su,end,top,q=scenario(pg,'LIMIT',inks=True,step=140,every=3)
     hits=pg.evaluate("()=>window.__crLimitHits")
     print('LIMIT hits',hits,flush=True)
     ok('Canvas-limit emulation (160 MB cap): no blank white page on screen while scrolling either way',

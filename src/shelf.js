@@ -95,7 +95,7 @@ function renderRecent(){ const g=$('#recGrid'); if(!g) return; const L=comics.sl
   if(g.dataset.sig===sig) return; g.dataset.sig=sig;
   g.innerHTML=L.length?L.map(c=>`<button class="lc" data-act="open" data-id="${c.id}" data-title="${esc(c.title)}" aria-label="${esc(c.title)}">${coverBox(c)}</button>`).join(''):`<div class="lempty" style="grid-column:1/-1">No comics yet.</div>`; }
 function renderShelf(){ renderHome(); renderLibrary(); if(ui.tab==='recent') renderRecent(); setTab(ui.tab); if(TL.on) renderTimeline(); }
-function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); });
+function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); $('#shelf').classList.toggle('hometab',t==='home'); if(typeof syncShufBtn==='function') syncShufBtn(); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); });
   $('#home').classList.toggle('hidden',t!=='home'); $('#library').classList.toggle('hidden',t!=='library'); const wasTL=TL.on; TL.on=t==='timeline'; $('#timeline').classList.toggle('hidden',!TL.on); if(TL.on&&!wasTL){ TL.pin=null; renderTimeline(); } $('#recent').classList.toggle('hidden',t!=='recent'); if(t!=='timeline'&&typeof BIN!=='undefined'&&BIN.on) closeBin(); if(typeof Rain!=='undefined') Rain.sync(false); if(t==='recent') renderRecent(); scopeUI(); if(t==='home') CF.size(); else if(t==='library') SCF.size(); }
 // series page = Library scoped to one series: just carousel + grid, a back chevron replaces the gear
 function scopeUI(){ $('#shelf').classList.toggle('scoped',ui.tab==='library'&&(ui.series!=null||!!ui.queue)); }
@@ -236,8 +236,6 @@ function setCarouselOrder(v,opts){
   if(!o.silent && ui.tab==='home') renderHome();
   else syncShufBtn();
   return next; }
-function shufBtnHTML(){ const on=carouselOrder()==='shuffle';
-  return `<button type="button" class="icbtn cf-shuf${on?' on':''}" id="cfShuffle" aria-pressed="${on?'true':'false'}" title="${on?'Shuffled':'Release order'}" aria-label="${on?'Shuffled covers. Tap for release order.':'Shuffle covers'}">${IC.shuf}</button>`; }
 function syncShufBtn(){ const b=$('#cfShuffle'); if(!b) return; const on=carouselOrder()==='shuffle';
   b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');
   b.setAttribute('title',on?'Shuffled':'Release order');
@@ -265,8 +263,9 @@ function renderHome(){
     else if(k.startsWith('q:')){ const q=queues.find(x=>'q:'+x.id===k); if(q) rows+=queueRowHTML(q); }
     else { const s=k.slice(2); if(groups.has(s)) rows+=rowHTML(s,groups.get(s).sort(byIssue),'series',s); } });
   // Home rows: Recently Added + one per series only (Unread/Finished live as Library filter chips)
-  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero">${shufBtnHTML()}<div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
+  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero"><div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
   CF.mount($('#cf'),cf); const st=heroStart(cf); if(st){ CF.pos=st; CF.size(); }
+  syncShufBtn();
 }
 
 /* ---------- shelf of volumes (v30): one book spine per series/volume (Library grouping incl. Move to Series), on a dark wooden shelf ---------- */
@@ -514,8 +513,8 @@ function openMenu(anchor,items,cls){ document.querySelector('.menu')?.remove(); 
   const maxH=innerHeight-2*pad-sab; if(mh>maxH){ m.style.maxHeight=maxH+'px'; m.style.overflowY='auto'; }
   const H=m.offsetHeight; let top=r.bottom+6; if(top+H>innerHeight-pad-sab) top=r.top-6-H; if(top<pad) top=Math.max(pad, innerHeight-pad-sab-H);
   m.style.top=top+'px'; m.style.left=Math.max(pad,Math.min(innerWidth-m.offsetWidth-pad,r.right-m.offsetWidth))+'px';
-  const close=()=>{ m.remove(); document.removeEventListener('pointerdown',out,true); }; const out=e=>{ if(m.contains(e.target)) return; if(typeof Upscale!=='undefined'&&Upscale.segBusy&&Upscale.segBusy()) return; close(); };
-  setTimeout(()=>document.addEventListener('pointerdown',out,true),0); m.addEventListener('click',e=>{ const row=e.target.closest('.menu-row'); if(row){ if(e.target.closest('.upseg')) return; const it=items[+row.dataset.i]; if(it&&it.handle) it.handle(e, close); return; } const b=e.target.closest('button'); if(b){ close(); items[+b.dataset.i].run(); } }); items.forEach((it,i)=>{ if(it.mount){ const el=m.querySelector('[data-i="'+i+'"]'); if(el) it.mount(el, close); } }); }
+  const close=()=>{ m.remove(); document.removeEventListener('pointerdown',out,true); }; const out=e=>{ if(m.contains(e.target)) return; close(); };
+  setTimeout(()=>document.addEventListener('pointerdown',out,true),0); m.addEventListener('click',e=>{ const row=e.target.closest('.menu-row'); if(row){ const it=items[+row.dataset.i]; if(it&&it.handle) it.handle(e, close); return; } const b=e.target.closest('button'); if(b){ close(); items[+b.dataset.i].run(); } }); items.forEach((it,i)=>{ if(it.mount){ const el=m.querySelector('[data-i="'+i+'"]'); if(el) it.mount(el, close); } }); }
 function modal(html,onOpen,cls){ return new Promise(res=>{ const w=document.createElement('div'); w.className='mwrap'; w.innerHTML=`<div class="modal${cls?' '+cls:''}" role="dialog" aria-modal="true">${html}</div>`; document.body.appendChild(w);
   let vals=null; const close=v=>{ if(w._vals) vals=w._vals(); w.remove(); document.removeEventListener('keydown',kd); res({r:v,vals}); };
   const kd=e=>{ if(e.key==='Escape') close(null); }; document.addEventListener('keydown',kd);
@@ -652,9 +651,6 @@ async function openSettings(){
     <div class="sgrp" style="margin-top:8px"><b>Page turn style</b>
       <div class="segctl sturn" id="sTurn" role="radiogroup">${[['swipe','Swipe'],['curl','Paper curl']].map(([v,l])=>`<button type="button" role="radio" data-v="${v}" aria-checked="${store.get('pageTurn','swipe')===v}" class="${store.get('pageTurn','swipe')===v?'on':''}">${l}</button>`).join('')}</div>
       <small>Swipe turns the page over the spine like a real book, showing the back as it goes. Paper curl bends the page from the edge like real comic paper.</small></div>
-    <div class="sgrp" style="margin-top:8px"><b>Page sharpness</b>
-      ${Upscale.menuHTML({id:'sUpscale',label:false})}
-      <small>Off is the original page. Sharpen crisps line art when a page is shown larger than its source. AI upscale redraws the page at twice the resolution on this device (a one-time download, then it works offline).</small></div>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sBag" ${store.get('bagOpen',true)?'checked':''}><span>Bag-and-board opening<small>When you open an issue, the cover slides out of a collector's bag. A tap skips it.</small></span></label>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sNight" ${store.get('nightShop',false)?'checked':''}><span>Night at the comic shop<small>Spinner rack in a dim shop under a warm lamp; it turns slowly when you leave it alone</small></span></label>
     <label class="tgl" style="margin-top:8px"><input type="checkbox" id="sRain" ${store.get('rainSound',false)?'checked':''}><span>Rain sound<small>Soft rain while you browse the Timeline</small></span></label>
@@ -673,7 +669,6 @@ async function openSettings(){
     <div class="note"><b>Home Screen app:</b> on iPad, the Home Screen app has its own storage, separate from Safari's. Add this page to your Home Screen (Share → Add to Home Screen), open it from there, and import your comics inside the Home Screen app.${standalone?'<br><b>✓ You are in the Home Screen app.</b>':'<br>You are currently in the browser.'}</div>
     ${persisted?'':'<button class="btn ghost" id="sPersist" data-r="persist">Request Persistent Storage</button>'}
   </div><div class="mf"><button class="btn" data-r="done">Done</button></div>`,w=>{ w.querySelector('#sNight').addEventListener('change',e=>setNight(e.target.checked)); w.querySelector('#sRows').addEventListener('change',e=>{ store.set('homeRows',e.target.checked); renderShelf(); }); w.querySelector('#sRain').addEventListener('change',e=>setRain(e.target.checked)); w.querySelector('#sAwake').addEventListener('change',e=>{ store.set('keepAwake',e.target.checked); Wake.sync(); }); w.querySelector('#sSingle').addEventListener('change',e=>store.set('singleLandscape',e.target.checked)); w.querySelector('#sPanels').addEventListener('change',e=>store.set('panelView',e.target.checked)); w.querySelector('#sSkipBlack').addEventListener('change',e=>{ store.set('skipBlack',e.target.checked); if(R.comic) dispatchEvent(new CustomEvent('cr-black',{detail:R.comic.id})); }); w.querySelector('#sBag').addEventListener('change',e=>store.set('bagOpen',e.target.checked)); w.querySelector('#sTurn').addEventListener('click',e=>{ const b=e.target.closest('button[data-v]'); if(!b) return; store.set('pageTurn',b.dataset.v); w.querySelectorAll('#sTurn button').forEach(x=>{ const on=x===b; x.classList.toggle('on',on); x.setAttribute('aria-checked',on?'true':'false'); }); });
-    Upscale.bindSeg(w.querySelector('#sUpscale'));
     const cur=()=>{ const f=Drive.folder(); w.querySelector('#sFolderCur').innerHTML=`${esc(f.name||'Folder')} · <code>${esc(f.id)}</code>${store.get('driveFolder',null)?'':' (default)'}`; };
     w.querySelector('#sFolderSave').onclick=()=>{ const f=Drive.parseFolderLink(w.querySelector('#sFolder').value); if(!f){ toast("That doesn't look like a Google Drive folder link"); return; }
       Drive.setFolder({...f,name:'Custom folder'}); w.querySelector('#sFolder').value=''; cur(); toast('Drive folder saved'); };

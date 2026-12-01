@@ -1,5 +1,12 @@
 # Comic Shelf: change log
 
+## cr-v87 — 2026-12-01
+
+- **Page sharpness is gone.** The Off / Sharpen / AI upscale modes, the ••• menu control, Settings → Page sharpness, the progress ring, the “Already sharp” label, the upscale worker, and the vendored onnxruntime-web + Real-ESRGAN model are removed, not hidden. The `upscale-assets-v1` cache is deleted when the new service worker activates, and a leftover `cr.upscale` setting is cleared and ignored. Inks (the slider, worker bake-ahead, and preview) is unchanged.
+- **The Home shuffle toggle sits next to +.** The icon-only shuffle button is in the top bar, immediately left of Import, the same size and style as +. It is no longer over the Home carousel. Home’s layout is otherwise unchanged.
+- **The opening grid no longer reloads mid-animation.** The flicker after a second or two was the service worker calling `skipWaiting` as soon as it installed, taking over the page, and the page reloading on `controllerchange` while the intro was still playing — especially when opening the app after an update. A waiting worker now takes over after the grid, or on the next launch, and the page never reloads in the middle of the intro. The v81 flicker fix and the v83 outward fly-off are unchanged.
+- **Width-scroll pages stay sharp when you scroll back (and forward).** v86 kept memory under budget by shrinking the keep window and dropping the page behind a fast flick to a low-res thumb, and that thumb could stay on screen after the scroll stopped. Full-res plains now stay for the visible pages and two on each side (at least two behind). Inks copies are evicted before plains, farthest first. A thumb is only a brief fallback; once you stop, any visible page still showing one is redrawn at full resolution right away. Canvas memory stays under the 200 MB iPad budget.
+- New suite `test/e2e_v87.py`. Suites that only covered Page sharpness (v78, v79, v80, v82) are retired; the Sharpen/AI cases in v84 are dropped.
 
 ## cr-v86 — 2026-12-01
 

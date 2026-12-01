@@ -13,13 +13,17 @@ const pinned=new Set();   // v76: visible + neighbour spread keys stay in cache 
    evicted ones even while they were on screen (scroll mode adopts cache bitmaps straight into the page), so pages went white. */
 const CANVAS_BUDGET=IS_IOS? 44e6 : 90e6;   // pixels (~4 bytes each): ~170 MB on iPad
 function entCanvases(e){ const a=[]; if(!e) return a; if(e.canvas) a.push(e.canvas); if(e.inks) a.push(e.inks); if(e.sharp) a.push(e.sharp); if(e.ai) a.push(e.ai); if(e.inksPrev) for(const k in e.inksPrev) if(e.inksPrev[k]) a.push(e.inksPrev[k]); return a; }
-function canvasOwned(c){ for(const e of cache.values()) if(e.canvas===c||e.inks===c||e.sharp===c||e.ai===c||(e.inksPrev&&Object.values(e.inksPrev).includes(c))) return true;
-  return typeof Upscale!=='undefined'&&Upscale.holds(c); }
+function canvasOwned(c){ for(const e of cache.values()) if(e.canvas===c||e.inks===c||(e.inksPrev&&Object.values(e.inksPrev).includes(c))) return true; return false; }
 function releaseCanvas(c,force){ if(!c||!(c.width||c.height)) return false; if(c.isConnected) return false; if(!force&&canvasOwned(c)) return false; freeCanvas(c); return true; }
 function releaseTree(root){ if(root) root.querySelectorAll('canvas').forEach(c=>{ if(!c.isConnected) releaseCanvas(c); }); }
-function liveCanvases(){ const s=new Set(); cache.forEach(e=>entCanvases(e).forEach(c=>s.add(c))); zoomer.querySelectorAll('canvas').forEach(c=>s.add(c));
-  if(typeof Upscale!=='undefined'&&Upscale.memCanvases) Upscale.memCanvases().forEach(c=>s.add(c)); return s; }
+function liveCanvases(){ const s=new Set(); cache.forEach(e=>entCanvases(e).forEach(c=>s.add(c))); zoomer.querySelectorAll('canvas').forEach(c=>s.add(c)); return s; }
 function livePx(){ let n=0; liveCanvases().forEach(c=>{ n+=c.width*c.height; }); return n; }
+function dropSpareInks(keepEnt){ cache.forEach(e=>{ if(e!==keepEnt) stripEnhanced(e); }); }
+function ensureRoom(needPx){ dropSpareInks(null); reapBitmaps();
+  if(livePx()+(needPx||0)<=CANVAS_BUDGET) return;
+  memTrim(true);
+  if(livePx()+(needPx||0)<=CANVAS_BUDGET) return;
+  if(typeof Fit!=='undefined'&&Fit.on&&Fit.shed) Fit.shed(Math.max(0,CANVAS_BUDGET-(needPx||0))); }
 function canvasMem(){ const s=liveCanvases(); let px=0; s.forEach(c=>{ px+=c.width*c.height; }); return {bytes:px*4, px, n:s.size, budget:CANVAS_BUDGET*4, cache:cache.size}; }
 /* bring all page bitmaps under the budget: unused AI results, then pages that aren't on screen (oldest first), then
    intermediate layers of on-screen pages (the sharpen layer under a baked Inks layer), then (scroll mode) off-screen pages' bitmaps */
@@ -31,26 +35,20 @@ function memTrim(hard){ if(trimming){ trimAgain=true; return; } trimming=true; t
   // Always drop detached leftovers first — they are invisible to livePx() if they left the cache, but WebKit still holds them.
   cache.forEach(dropAnchors); reapBitmaps();
   const lim=hard?CANVAS_BUDGET*0.6:CANVAS_BUDGET; let px=livePx(); if(px<=lim) return;
-  while(px>lim&&typeof Upscale!=='undefined'&&Upscale.trimMem&&Upscale.trimMem()) px=livePx();
   // Evict the farthest non-visible pages first (not just the oldest cache insert).
   const far=[...cache].filter(([k])=>!pinned.has(k)).sort((a,b)=>entryDist(b[1])-entryDist(a[1]));
   for(const [k,e] of far){ if(px<=lim) break; cache.delete(k); cachePx-=e.px; freeEntry(e); px=livePx(); }
   const nearP=new Set();
   if(typeof Fit!=='undefined'&&Fit.on&&Fit._win&&Fit._win.near) Fit._win.near.forEach(d=>nearP.add((d.dataset.cid||'')+'|'+d.dataset.p));
   for(const e of cache.values()){ if(px<=lim) break;
-    if(e.ai&&e.aiDone&&e.ai.width){ stripEnhanced(e); px=livePx(); if(px<=lim) break; }
-    if(nearP.size&&e.page!=null&&nearP.has((e.cid||'')+'|'+e.page)){
-      const under=(Inks.want()&&e.inks)||(e.ai&&e.aiDone&&e.ai.width);
-      if(under&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); px=livePx(); }
-      continue;
-    }
+    if(nearP.size&&e.page!=null&&nearP.has((e.cid||'')+'|'+e.page)) continue;
     stripEnhanced(e); px=livePx(); }
   if(px>lim&&Fit.on) Fit.shed(lim);
 } finally{ trimming=false; if(trimAgain){ trimAgain=false; if(!hard) memTrim(true); } } }   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
 // the entry must already be out of the cache: each layer is released unless it's still on screen or held elsewhere
 function freeEntry(e){ if(!e) return; const cs=entCanvases(e); e.inks=null; e.inksKey=null; e.inksPrev=null; e.inksPrevKey=null; e.sharp=null; e.sharpKey=null; e.ai=null; e.gone=true; cs.forEach(c=>releaseCanvas(c,!c.isConnected)); }
-// drop an entry's enhanced layers (Inks, anchors, sharpen; AI stays in the upscaler's own cache) but keep the plain page
+// drop an entry's enhanced layers (Inks bake, anchors) but keep the plain page
 function stripEnhanced(e,evenShown){ if(!e) return; const cs=[];
   if(e.inks&&(evenShown||!e.inks.isConnected)){ cs.push(e.inks); e.inks=null; e.inksKey=null; }
   if(e.inksPrev&&!e.inksPrevBusy){ cs.push(...Object.values(e.inksPrev)); e.inksPrev=null; e.inksPrevKey=null; }
@@ -90,6 +88,7 @@ function noteAspect(i,a,book){ const aspects=book&&book.aspects||R.aspects, comi
 function requestPage(i,w,h,prio,book){ book=book||currentBook(); const cid=book.comic&&book.comic.id, key=keyFor(i,w,h,cid), e=cacheGet(key); if(e) return Promise.resolve(e); const doc=book.doc, n=book.n!=null?book.n:R.n;
   if(i===n) return enqueue(key,'page',i,prio,async()=>{ const c=trackBitmap(await drawEndCard(w,h)); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid}); });
   return enqueue(key,'page',i,prio,async()=>{ if(window.__crSlow) await new Promise(r=>setTimeout(r,window.__crSlow)); const page=await doc.getPage(i+1); const vp=page.getViewport({scale:1}); noteAspect(i,vp.width/vp.height,book);
+    try{ ensureRoom(Math.round(w*DPR)*Math.round(h*DPR)); }catch(e){}
     const c=trackBitmap(await renderToCanvas(page,w,h,DPR,BASE_MAX_PX)); page.cleanup();
     if(Fit.on&&!fitWants(i,cid,key)){ freeCanvas(c); throw {stale:true}; }
     return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid,native:{w:vp.width,h:vp.height}}); }); }
@@ -163,7 +162,7 @@ function trackBitmap(c){ if(c) bitmaps.add(c); return c; }
 function reapBitmaps(){ for(const c of [...bitmaps]){ if(!c||!(c.width||c.height)){ bitmaps.delete(c); continue; } if(c.isConnected) continue; if(canvasOwned(c)) continue; freeCanvas(c); bitmaps.delete(c); } }
 function copyOf(ent){ const src=bmpOf(ent); if(!(src.width*src.height)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; ctx2d(c,{alpha:false}).drawImage(src,0,0); return trackBitmap(c); }
 // v76: if the cache bitmap is not already in the DOM, use it directly — a full copy of a 2-up retina page is expensive
-function adoptCanvas(ent){ const src=bmpOf(ent); if(!src||!(src.width*src.height)) throw new Error('released bitmap'); if(!src.isConnected) return src; return copyOf(ent); }
+function adoptCanvas(ent){ const src=bmpOf(ent); if(!src||!(src.width*src.height)) throw new Error('released bitmap'); return src; }  // always reuse the cache bitmap; a second full-res copy blew the Width-scroll budget
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
 function thumbKey(i,cid){ return (cid||(R.comic&&R.comic.id)||'')+'|'+i; }
 function pagePlaceholder(d,i,label,cid){
@@ -185,7 +184,6 @@ function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:a
   const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')&&!d.dataset.interim) return;
     if(!ent||ent.gone||!ent.canvas||!(ent.canvas.width*ent.canvas.height)) throw new Error('page bitmap was released');   // v84: re-render instead of showing an empty canvas
     d.classList.remove('loading'); delete d.dataset.ph;
-    if(typeof Upscale!=='undefined'){ Upscale.paint(d,ent,w,h,align,half,false); if(typeof PageTop!=='undefined') PageTop.soon(); return; }
     // v85: the plain (or already-baked) page goes on screen immediately; a pending Inks bake never holds a black box
     const ready=Inks.want()&&inksReady(ent,half?w*2:w), src=ready?{canvas:ent.inks}:ent;
     const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
@@ -198,7 +196,7 @@ function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:a
   if(!shown&&!d.querySelector('canvas')) pagePlaceholder(d,i,null,cid);
   // v32: an interim (a cached render made for another size/orientation) is only a placeholder: the exact-size render is always requested,
   // and re-requested if its job was dropped, so a visible page can never stay on a lower-resolution bitmap
-  const want=(n)=>requestPage(i,fw,h,prio,book).then(ent=>{ if(Fit.on&&d.isConnected&&!Fit.inKeep(d)){ return; } if(d.isConnected&&d.dataset.p==String(i)&&d.dataset.cid==(cid||'')&&!d.dataset.hi){ show(ent); delete d.dataset.interim; } })
+  const want=(n)=>requestPage(i,fw,h,prio,book).then(ent=>{ if(Fit.on&&d.isConnected&&!Fit.inKeep(d)&&!(Fit._win&&Fit._win.vis&&Fit._win.vis.includes(d))){ return; } if(d.isConnected&&d.dataset.p==String(i)&&d.dataset.cid==(cid||'')&&!d.dataset.hi){ show(ent); delete d.dataset.interim; } })
     .catch(()=>{ if(n<3&&d.isConnected&&d.dataset.p==String(i)&&R.viewEl&&R.viewEl.contains(d)) setTimeout(()=>{ if(d.isConnected) want(n+1); },60); });
   want(0); }
 function pageEl(i,r,align,cls,half){ const d=document.createElement('div'); d.className=cls||'pg'; d.style.width=r.w+'px'; d.style.height=r.h+'px';
@@ -217,7 +215,7 @@ function renderView(){
 function pinAround(){ if(typeof Fit!=='undefined'&&Fit.on) return; pinned.clear();
   [-2,-1,0,1,2].forEach(d=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv);
     visualPages(v).forEach((p,j)=>{ if(p==null) return; pinned.add(keyFor(p,hv?g[j].w*2:g[j].w,g[j].h)); }); }); }
-function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(typeof Upscale!=='undefined'&&Upscale.active()) Upscale.ensureSharp(ent); if(typeof Upscale!=='undefined'&&Upscale.wantAI()) Upscale.enqueue(ent,{cssW,prio:2}); if(Inks.want()) Inks.ensure(ent,cssW,{prio:2}); }catch(e){} }
+function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(Inks.want()) Inks.ensure(ent,cssW,{prio:2}); }catch(e){} }
 function destReady(t){ if(t==null||t<0||t>=R.views.length) return true; const v=R.views[t], hv=halfOf(t), g=geom(v,hv);
   return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e||!e.canvas||!e.canvas.width) return false; if(Inks.want()&&!inksReady(e,w)) warmEnt(e,w); return true; }); }
 function prefetch(){ if(typeof Fit!=='undefined'&&Fit.on){ Fit.prefetch(); return; } pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
@@ -401,7 +399,7 @@ function inksKernel(sigma){ const r=Math.max(1,Math.ceil(sigma*3)), k=new Float3
 function inksBlur(src,dst,w,h,kern,horiz){ const {k,r}=kern;
   if(horiz){ for(let y=0;y<h;y++){ const row=y*w; for(let x=0;x<w;x++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let xx=x+i; if(xx<0)xx=0; else if(xx>=w)xx=w-1; acc+=src[row+xx]*k[j]; } dst[row+x]=acc; } } }
   else { for(let x=0;x<w;x++){ for(let y=0;y<h;y++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let yy=y+i; if(yy<0)yy=0; else if(yy>=h)yy=h-1; acc+=src[yy*w+x]*k[j]; } dst[y*w+x]=acc; } } } }
-function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src.height, out=trackBitmap(document.createElement('canvas')); out.width=w; out.height=h;
+function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src.height; try{ ensureRoom(w*h); }catch(e){} const out=trackBitmap(document.createElement('canvas')); out.width=w; out.height=h;
   if(!(w*h)) throw new Error('released bitmap'); const ctx=ctx2d(out,{alpha:false,willReadFrequently:true}); ctx.drawImage(src,0,0);
   const img=ctx.getImageData(0,0,w,h), d=img.data, n=w*h, g=new Float32Array(n), tmp=new Float32Array(n), blur=new Float32Array(n);
   for(let i=0,p=0;p<n;i+=4,p++) g[p]=(0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])*(1/255);
@@ -410,10 +408,9 @@ function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src
   for(let p=0,i=0;p<n;p++,i+=4){ const gv=g[p], un=(1+a)*gv-a*blur[p], sharp=un<gv?un:gv, m=inksLerp(INKS_MASK,gv,0.1,9);
     let v=m*sharp+(1-m)*gv; if(v<0)v=0; else if(v>1)v=1; const t=tone(v)*255; d[i]=d[i+1]=d[i+2]=t; d[i+3]=255; }
   ctx.putImageData(img,0,0); return out; }
-function inksBase(ent){ return (typeof Upscale!=='undefined'&&Upscale.baseCanvas(ent))||ent.canvas; }
+function inksBase(ent){ return ent&&ent.canvas; }
 // v84: the sharpen layer under a baked Inks layer may have been shed for memory; bring it back before a rebake
-function inksSrcForBake(ent){ if(typeof Upscale!=='undefined'&&Upscale.active()&&!(ent.sharp&&ent.sharp.width)) try{ Upscale.ensureSharp(ent); }catch(e){}
-  return (ent.sharp&&ent.sharp.width)?ent.sharp:ent.canvas; }  // never bake Inks from the AI result — that doubled memory
+function inksSrcForBake(ent){ return ent&&ent.canvas; }
 function inksKeyOf(ent,cssW,src){ const p=inksParams(), c=src||inksBase(ent); return p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+(c?c.width:0)+'x'+(c?c.height:0); }
 // v85: never bake on the main thread during a paint — that left the page black until the bake finished.
 // Return a cached bake if we have one, otherwise the plain page; Inks.ensure() finishes the bake in the worker.
@@ -476,6 +473,7 @@ function readCanvasData(src){
 }
 function afterFrame(){ return new Promise(r=>requestAnimationFrame(()=>r())); }
 function canvasFromBuf(buffer,width,height){
+  try{ ensureRoom(width*height); }catch(e){}
   const out=trackBitmap(document.createElement('canvas')); out.width=width; out.height=height;
   ctx2d(out,{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0); return out;
 }
@@ -556,18 +554,25 @@ const Inks={
     const finish=()=>{ this._ensBusy=false; this._pumpEnsure(); };
     this._bakeOne(job.ent,job.cssW).then(ok=>{
       if(ok&&job.onReady) try{ job.onReady(job.ent); }catch(e){}
-      else if(ok&&job.el&&job.el.isConnected) this.swapPage(job.el, job.ent, job.cssW||this.cssWOf(job.el));
+      else if(ok&&job.el&&job.el.isConnected&&(!Fit.on||Fit.inNear(job.el))) this.swapPage(job.el, job.ent, job.cssW||this.cssWOf(job.el));
+      try{ memTrim(); }catch(e){}
     }).catch(()=>{}).finally(finish); },
+  _pageIsNear(ent){ if(!ent) return false; if(typeof Fit==='undefined'||!Fit.on) return true;
+    const w=Fit.window&&Fit.window(); if(!w||!w.near) return false;
+    return [...w.near].some(d=>+d.dataset.p===ent.page&&(!ent.cid||d.dataset.cid===ent.cid)); },
   async _bakeOne(ent,cssW){
     if(!ent||ent.gone||!this.want()) return false;
+    dropSpareInks(ent);
     const src0=inksSrcForBake(ent); if(!src0||!(src0.width*src0.height)) return false;
     const w=cssW||src0.width, p=inksStrengthParams(this.strength());
     const key=p.amount+'|'+p.sigmaCss+'|tbl:'+p.toneStr+'|'+w+'|'+src0.width+'x'+src0.height;
-    if(ent.inks&&ent.inksKey===key) return true;
+    if(ent.inks&&ent.inksKey===key){ if(this._pageIsNear(ent)) return true; stripEnhanced(ent); return false; }
     let baked=null;
     try{ baked=await bakeInksAsync(src0,w,p.amount,p.sigmaCss,p.tone); }catch(e){ try{ baked=bakeInksCanvas(src0,w,p.amount,p.sigmaCss,toneFn(p.tone)); }catch(e2){ return false; } }
     if(!baked||ent.gone){ releaseCanvas(baked); return false; }
-    if(this.strength()!==undefined){ /* still inks */ }
+    // Keep the baked copy only on the most-visible page. A finished bake for a page you've scrolled past
+    // must not sit in the cache beside the plain — that doubled Width-scroll memory past the budget.
+    if(!this._pageIsNear(ent)){ releaseCanvas(baked); if(ent.inks&&!ent.inks.isConnected) stripEnhanced(ent); return false; }
     const was=ent.inks; ent.inks=baked; ent.inksKey=key; releaseCanvas(was); return true; },
   pageEls(){ return [...(R.viewEl||zoomer).querySelectorAll('.pg[data-p]')]; },
   entryOf(d){ const i=+d.dataset.p; if(!Number.isFinite(i)) return null; const half=d.dataset.half, w=+d.dataset.w, h=+d.dataset.h, fw=half?w*2:w;
@@ -796,25 +801,23 @@ const Fit={
     for(const [k,e] of [...cache]){ if(e.page===p&&(!cid||e.cid===cid||k.startsWith(cid+'|'))&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); } }
   },
   fillVisible(){ if(!R.viewEl) return; this.prefetch(); },
-  /* ---- v84: bounded memory in continuous scroll ----
-     v85: lookahead is directional and grows with flick speed (at least 4 ahead, 2 behind).
-     Plain pages are requested as soon as scrolling starts. Enhanced layers (Inks / Sharpen / AI)
-     stay on the nearby pages (visible ±2). Everything further away is released after the scroll idles. */
-  span(){ const fast=Math.abs(this.vy)>1.15; const ahead=fast?6:(Math.abs(this.vy)>.55?5:this.AHEAD), behind=fast?1:this.BEHIND;
+  /* ---- v84/v87: bounded memory in continuous scroll ----
+     Always keep full-res plains for visible ±2 (and at least 2 behind). Ahead can grow with flick speed.
+     Enhanced copies (Inks) stay on the most-visible page only. Thumbs are a brief fallback, never left on a visible page at rest. */
+  span(){ const fast=Math.abs(this.vy)>1.15; const ahead=fast?6:(Math.abs(this.vy)>.55?5:this.AHEAD), behind=Math.max(2,this.BEHIND);
     return this.dir>=0?{ahead,behind}:{ahead:behind,behind:ahead}; },
   window(){ const out={vis:[],keep:new Set(),near:new Set(),lo:0,hi:-1,els:[],ahead:this.AHEAD,behind:this.BEHIND}; if(!R.viewEl) return out;
     const els=[...R.viewEl.querySelectorAll('.pg')], y0=stage.scrollTop, y1=y0+stage.clientHeight; out.els=els;
     let a=-1,b=-1; els.forEach((d,i)=>{ const t=d.offsetTop, bt=t+d.offsetHeight; if(bt>y0&&t<y1){ out.vis.push(d); if(a<0) a=i; b=i; } });
     if(a<0){ const k=Math.max(0,els.indexOf(this.el(this.cur,this.curH))); a=b=Math.max(0,k); }
     const sp=this.span(); out.ahead=sp.ahead; out.behind=sp.behind;
-    const back=this.dir>=0?sp.behind:sp.ahead, fwd=this.dir>=0?sp.ahead:sp.behind;
+    const back=Math.max(2, this.dir>=0?sp.behind:sp.ahead), fwd=Math.max(2, this.dir>=0?sp.ahead:sp.behind);
     out.lo=Math.max(0,a-back); out.hi=Math.min(els.length-1,b+fwd);
-    const inksOn=typeof Inks!=='undefined'&&Inks.want(), sharpOn=typeof Upscale!=='undefined'&&Upscale.active&&Upscale.active(), aiOn=typeof Upscale!=='undefined'&&Upscale.wantAI&&Upscale.wantAI();
-    const maxKeep=(inksOn&&aiOn)?2:(inksOn&&sharpOn)?3:(inksOn||sharpOn||aiOn)?4:6;
-    while(out.hi-out.lo+1>maxKeep){ if(this.dir>=0){ if(out.lo<a) out.lo++; else if(out.hi>b) out.hi--; else break; }
-      else { if(out.hi>b) out.hi--; else if(out.lo<a) out.lo++; else break; } }
+    const maxKeep=6;
+    while(out.hi-out.lo+1>maxKeep){ if(this.dir>=0){ if(out.hi>b+2) out.hi--; else if(out.lo<a-2) out.lo++; else break; }
+      else { if(out.lo<a-2) out.lo++; else if(out.hi>b+2) out.hi--; else break; } }
     for(let i=out.lo;i<=out.hi;i++) out.keep.add(els[i]);
-    // Enhanced copies (Inks / Sharpen / AI) only on the most-visible page, so a 4-page keep stays under the iPad budget.
+    // Enhanced copies (Inks bake) only on the most-visible page; the rest of the keep window stays a cheap plain.
     let best=null,bestH=-1;
     (out.vis.length?out.vis:[els[a]].filter(Boolean)).forEach(d=>{ const t=d.offsetTop, ov=Math.min(t+d.offsetHeight,y1)-Math.max(t,y0); if(ov>bestH){ bestH=ov; best=d; } });
     if(best) out.near.add(best);
@@ -829,7 +832,12 @@ const Fit={
       const i=+d.dataset.p, cid=d.dataset.cid, b=this.bookOf(cid); if(i<(b&&b.n!=null?b.n:R.n)) scheduleThumb(i,cid); });
     // thumbs a little further still, so a fast flick has something other than black
     for(let i=w.hi+1;i<=Math.min(w.els.length-1,w.hi+3);i++){ const el=w.els[i], p=+el.dataset.p, cid=el.dataset.cid, b=this.bookOf(cid); if(p<(b&&b.n!=null?b.n:R.n)) scheduleThumb(p,cid); }
-    if(typeof Inks!=='undefined'&&Inks.want()&&Inks.retarget){ const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p)); Inks.retarget(keepP,visP); }
+    if(typeof Inks!=='undefined'&&Inks.want()&&Inks.retarget){ const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p)); Inks.retarget(keepP,visP);
+      // Worker bake-ahead for the next page in the scroll direction; the result is kept only if that page is on screen when it finishes.
+      const mid=w.vis.length?w.els.indexOf(w.vis[this.dir>=0?w.vis.length-1:0]):w.lo;
+      const nxt=w.els[mid+(this.dir>=0?1:-1)];
+      if(nxt&&w.keep.has(nxt)){ const ent=Inks.entryOf(nxt), r=this.sizeOf(+nxt.dataset.p,nxt.dataset.half||null,this.bookOf(nxt.dataset.cid)); if(ent&&!inksReady(ent,nxt.dataset.half?r.w*2:r.w)) Inks.ensure(ent,nxt.dataset.half?r.w*2:r.w,{el:nxt,prio:2}); }
+    }
   },
   // Neighbours in the keep window stay as one cheap bitmap (plain, or a CSS Inks approx). Full Inks/Sharpen/AI stay on the most-visible page only.
   plainLookahead(w){ w=w||this._win; if(!w) return;
@@ -838,11 +846,11 @@ const Fit={
       const ent=(typeof Inks!=='undefined'&&Inks.entryOf)?Inks.entryOf(d):null;
       if(!ent||!ent.canvas||!ent.canvas.width) return;
       const cv=d.querySelector('canvas:not(.tile):not(.inks-a):not(.inks-b)');
-      const enhanced=cv&&(cv===ent.inks||cv===ent.sharp||cv===ent.ai||(cv.classList&&cv.classList.contains('inks-baked')));
+      const enhanced=cv&&(cv===ent.inks||(cv.classList&&cv.classList.contains('inks-baked')));
       if(enhanced){
         const width=+d.dataset.w, height=+d.dataset.h, align=d.dataset.a||'c', half=d.dataset.half||null;
         const src={canvas:ent.canvas};
-        let c; try{ c=half?halfCopy(src,half):(d.contains(ent.canvas)?ent.canvas:(ent.canvas.isConnected?copyOf(src):adoptCanvas(src))); }catch(e){ c=null; }
+        let c; try{ c=half?halfCopy(src,half):adoptCanvas(src); }catch(e){ c=null; }
         if(c){
           if(typeof Inks!=='undefined'&&Inks.want()) c.classList.add('inks-approx');
           placeCanvas(c,width||d.clientWidth,height||d.clientHeight,align);
@@ -853,6 +861,11 @@ const Fit={
       stripEnhanced(ent);
     });
     reapBitmaps(); },
+  // A low-res thumb is only a brief fallback. At rest (and whenever a visible page is still a thumb), re-render full-res right away.
+  refillVisible(){ if(!this.on||!R.viewEl) return; const w=this.window();
+    const need=d=>!d||d.classList.contains('loading')||d.querySelector('img.pg-ph,.phn')||!d.querySelector('canvas:not(.tile)');
+    w.vis.forEach(d=>{ if(need(d)) this.fill(d,0); });
+    w.keep.forEach(d=>{ if(need(d)) this.fill(d, w.vis.includes(d)?0:1); }); },
   trimSoon(){ if(!this._trimRaf) this._trimRaf=requestAnimationFrame(()=>{ this._trimRaf=0; this.trim(false); }); },
   trimIdle(){ clearTimeout(this._idleT); this._idleT=setTimeout(()=>{ this._idleT=0; this.vy=0; this.trim(true); },180); },
   trim(release){ if(!this.on||!R.viewEl) return; const w=this.window();
@@ -869,28 +882,38 @@ const Fit={
     dropJobs(j=>j.kind==='page'&&!keepK.has(j.key));
     cache.forEach(dropAnchors);
     cache.forEach(e=>{
-      if(e.ai&&e.aiDone&&e.ai.width){ stripEnhanced(e); return; }
       if(e.page!=null&&!nearP.has((e.cid||'')+'|'+e.page)&&!nearP.has('|' + e.page)) stripEnhanced(e);
-      else if(e.inks&&e.inks.width&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); }
     });
     reapBitmaps();
     this.plainLookahead(w);
     if(typeof Inks!=='undefined'&&Inks.retarget) Inks.retarget(keepP,visP);
-    if(typeof Upscale!=='undefined'){ Upscale.retarget(keepP,visP);
-      if(Upscale.wantAI()&&!Upscale.paused()) w.near.forEach(d=>{ const ent=Inks.entryOf(d); if(ent&&ent.canvas&&ent.canvas.width&&!ent.aiSkip&&!(ent.aiDone&&ent.ai&&ent.ai.width)&&!Upscale.isPending(ent)&&d.querySelector('canvas')&&!d.dataset.interim) Upscale.upgrade(d,ent,+d.dataset.w||d.clientWidth,+d.dataset.h||d.clientHeight,d.dataset.a||'c',d.dataset.half||null); }); }
     this.prefetch();
+    if(release) this.refillVisible();
     memTrim(); },
   // memory is still over budget: release off-screen pages' bitmaps, farthest from the screen first
   shed(lim){ if(!R.viewEl) return; const w=this.window(); const vis=new Set(w.vis);
     const mid=w.vis.length?w.els.indexOf(w.vis[0]):0;
+    const a=w.vis.length?w.els.indexOf(w.vis[0]):w.lo, b=w.vis.length?w.els.indexOf(w.vis[w.vis.length-1]):w.hi;
+    const pad=new Set(); for(let i=Math.max(0,a-2);i<=Math.min(w.els.length-1,b+2);i++) pad.add(w.els[i]);
     cache.forEach(dropAnchors);
-    // Farthest non-visible first, including cheap lookahead, so a long flick cannot pile enhanced copies. Visible pages stay.
-    const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
-    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p, cid=d.dataset.cid;
-      for(const [k,e] of [...cache]){ if(e.page===p&&(!cid||e.cid===cid||k.startsWith(cid+'|'))){ pinned.delete(k); this.pins.delete(k); cache.delete(k); cachePx-=e.px; freeEntry(e); } }
-      const keep=this.inKeep; this.inKeep=()=>false; try{ this.vacate(d); } finally{ this.inKeep=keep; } }
+    // Evict enhanced copies first, farthest pages first, so plains for vis±2 stay.
+    const far=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).sort((a,b)=>b.dist-a.dist);
+    for(const {d} of far){ if(livePx()<=lim) return; const ent=(typeof Inks!=='undefined'&&Inks.entryOf)&&Inks.entryOf(d); if(ent) stripEnhanced(ent); }
     if(livePx()>lim) cache.forEach(e=>{ if(livePx()<=lim) return; stripEnhanced(e); });
-    while(livePx()>lim&&typeof Upscale!=='undefined'&&Upscale.trimMem&&Upscale.trimMem()); },
+    const evict=list=>{
+      for(const {d} of list){ if(livePx()<=lim) return true; const p=+d.dataset.p, cid=d.dataset.cid;
+        for(const [k,e] of [...cache]){ if(e.page===p&&(!cid||e.cid===cid||k.startsWith(cid+'|'))){ pinned.delete(k); this.pins.delete(k); cache.delete(k); cachePx-=e.px; freeEntry(e); } }
+        const keep=this.inKeep; this.inKeep=()=>false; try{ this.vacate(d); } finally{ this.inKeep=keep; } }
+      return livePx()<=lim;
+    };
+    reapBitmaps(); if(livePx()<=lim) return;
+    // Plains outside vis±2, farthest first. Never vacate a page that's on screen.
+    const farPlain=w.els.map((d,i)=>({d,i,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&!pad.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
+    if(evict(farPlain)) return;
+    // Still over budget (Inks bake, WebKit cap): drop the ±2 edges, ahead first, so visible pages (and at least one behind) stay full-res.
+    const edge=w.els.map((d,i)=>({d,i,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&x.d.querySelector('canvas'))
+      .sort((a,b)=>{ const aAhead=this.dir>=0?a.i>mid:a.i<mid, bAhead=this.dir>=0?b.i>mid:b.i<mid; if(aAhead!==bAhead) return aAhead?-1:1; return b.dist-a.dist; });
+    evict(edge); },
   onScroll(){ if(this.lock||!this.on||!R.viewEl) return;
     hideUI();
     const now=performance.now(), yTop=stage.scrollTop;
@@ -1481,7 +1504,7 @@ function peekScrub(){ scrubbing=true; scrubPeek=true; clearTimeout(R.uiT); clear
 scrub.addEventListener('pointerdown',e=>{ e.stopPropagation(); peekScrub(); });
 scrub.addEventListener('input',()=>{ peekScrub(); });
 scrub.addEventListener('change',()=>{ applyScrub(+scrub.value); fadeBubble(); });
-$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)},{html:Upscale.menuHTML(), mount:(row)=>{ const s=row.querySelector('.upseg'); if(s) Upscale.bindSeg(s); }}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
+$('#rGrid').onclick=openPages; $('#rMore').onclick=e=>{ e.stopPropagation(); const c=R.comic; if(!c) return; openMenu($('#rMore'),[{label:'Issue Info',icon:IC.book,id:'rmInfo',run:readerInfo},{label:'Add to Reading List…',icon:IC.list,id:'rmQueue',run:()=>addToQueue(c.id)}],'rmenu'); }; $('#pagesClose').onclick=()=>$('#pages').classList.add('hidden');
 let pagesIO=null;
 function openPages(){ const grid=$('#pgrid'), cur=new Set(pagesOf(R.views[R.vi]));
   grid.innerHTML=R.seq.map((i,k)=>`<button data-p="${i}" class="${cur.has(i)?'cur':''}"><div class="th"></div><span>${k+1}</span></button>`).join('');

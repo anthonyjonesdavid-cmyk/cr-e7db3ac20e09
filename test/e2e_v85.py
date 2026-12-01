@@ -102,15 +102,14 @@ def dismiss(pg):
     pg.wait_for_function("!document.getElementById('splash')")
     pg.wait_for_timeout(80)
 
-def set_prefs(pg, inks=True, upscale='sharpen'):
+def set_prefs(pg, inks=True, upscale=None):
     pg.evaluate("""(o)=>{
       localStorage.setItem('cr.pageTurn', JSON.stringify('swipe'));
       localStorage.setItem('cr.inks', JSON.stringify(!!o.inks));
       localStorage.setItem('cr.inksStrength', JSON.stringify(0.5));
       localStorage.setItem('cr.fitWidth', JSON.stringify(true));
       localStorage.setItem('cr.fitSingle', JSON.stringify(false));
-      localStorage.setItem('cr.upscale', JSON.stringify(o.upscale));
-    }""", {'inks':inks,'upscale':upscale})
+    }""", {'inks':inks})
 
 def close_reader(pg):
     pg.evaluate("()=>{ const b=document.getElementById('rBack'); if(b&&!document.getElementById('reader').classList.contains('hidden')) b.click(); }")
@@ -247,8 +246,8 @@ with sync_playwright() as p:
     pg.set_input_files('#fileIn', [PDF])
     pg.wait_for_function('[...document.querySelectorAll("#libGrid .lc")].some(e=>e.dataset.title=="%s") && !document.querySelector(".toast .tb")'%TITLE, timeout=180000)
 
-    set_prefs(pg, inks=True, upscale='sharpen'); open_c(pg)
-    pg.evaluate("""()=>{ window.__cr.upscale.set('sharpen'); window.__crInksDelay=450; window.__crSlow=180; }""")
+    set_prefs(pg, inks=True); open_c(pg)
+    pg.evaluate("""()=>{ window.__crInksDelay=450; window.__crSlow=180; if(window.__cr.inks&&window.__cr.inks.set) window.__cr.inks.set(true); }""")
     to_top(pg); pg.wait_for_timeout(2000)
 
     # Normal speed: ~0.22 viewport every 80ms — bake delay is 450ms, so without the fix the next page would still be black
@@ -325,8 +324,7 @@ with sync_playwright() as p:
         pg.wait_for_selector('#reader:not(.hidden)')
         pg.wait_for_function("document.querySelector('#stage.fitw .pg canvas')", timeout=60000)
 
-    set_prefs(pg, inks=False, upscale='off'); open_title('Width Next 01')
-    pg.evaluate("()=>{ if(window.__cr.upscale&&window.__cr.upscale.set) window.__cr.upscale.set('off'); }")
+    set_prefs(pg, inks=False); open_title('Width Next 01')
     to_top(pg); pg.wait_for_timeout(400)
 
     # Scroll toward the end of issue 1 so the next issue is chained, with a slim title divider
@@ -437,7 +435,7 @@ with sync_playwright() as p:
         subprocess.check_call([sys.executable, os.path.join(HERE,'gen_width_next.py')])
     pg.set_input_files('#fileIn', [W1])
     pg.wait_for_function("""()=>[...document.querySelectorAll('#libGrid .lc')].some(e=>e.dataset.title=='Width Next 01') && !document.querySelector('.toast .tb')""", timeout=180000)
-    set_prefs(pg, inks=False, upscale='off')
+    set_prefs(pg, inks=False)
     close_reader(pg)
     pg.click('#tabs [data-tab=library]'); pg.wait_for_timeout(100)
     pg.locator('.lc[data-title="Width Next 01"]').click()

@@ -84,7 +84,7 @@ async function renderToCanvas(page,maxW,maxH,dpr,maxPx){
 const toBlob=(c,q=.8)=>new Promise(r=>c.toBlob(b=>r(b),'image/jpeg',q));
 const freeCanvas=c=>{ if(c){ c.width=0; c.height=0; } };
 // v84: WebKit returns no context once total canvas memory is full; trim the reader's bitmaps and retry once instead of showing an empty canvas
-function ctx2d(c,opts){ let x=c.getContext('2d',opts); if(!x&&typeof memTrim==='function'){ try{ memTrim(true); }catch(e){} x=c.getContext('2d',opts); } if(!x) throw new Error('canvas memory is full'); return x; }
+function ctx2d(c,opts){ let x=c.getContext('2d',opts); if(!x&&typeof memTrim==='function'){ try{ memTrim(true); }catch(e){} x=c.getContext('2d',opts); } if(!x&&typeof Fit!=='undefined'&&Fit.on&&Fit.shed&&typeof livePx==='function'){ try{ Fit.shed(Math.floor(livePx()*0.7)); }catch(e){} x=c.getContext('2d',opts); } if(!x) throw new Error('canvas memory is full'); return x; }
 
 
 /* ================= covers: wide-spread detection, half pick, black-margin trim ================= */
