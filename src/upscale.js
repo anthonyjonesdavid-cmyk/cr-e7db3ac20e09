@@ -683,12 +683,15 @@ const Upscale=(()=>{
   // paint helper used by fillPage
   function paint(d,ent,w,h,align,half,fade){
     const cssW=half?w*2:w;
-    if(active() && !(mode==='ai'&&ent.ai)) ensureSharp(ent);
-    const src=Inks.want()?inksOf(ent,cssW):{canvas:baseCanvas(ent)};
+    // v85: never stall the first paint on a Sharpen or Inks bake — show the plain page (with a cheap Inks preview) and upgrade when ready.
+    const ready=typeof Inks!=='undefined'&&Inks.want()&&typeof inksReady==='function'&&inksReady(ent,cssW);
+    const near=!Fit.on||(Fit.inNear&&Fit.inNear(d));
+    if(near&&active() && !(mode==='ai'&&ent.ai) && (ready||(ent.sharp&&ent.sharp.width))) ensureSharp(ent);
+    const src=ready?{canvas:ent.inks}:{canvas:baseCanvas(ent)};
     // v84: the new bitmap is complete before it goes on screen; the old one stays until then and is released once it's off.
     // A bitmap that isn't on screen yet is shown as is (no copy), so AI tiles that land later show up live.
-    const c=half?halfCopy(src,half):((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src));
-    if(Inks.want()) c.classList.add('inks-baked');
+    const c=half?halfCopy(src,half):(src.canvas&&d.contains(src.canvas)?src.canvas:((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src)));
+    if(ready) c.classList.add('inks-baked'); else if(Inks.want()) c.classList.add('inks-approx');
     placeCanvas(c,w,h,align);
     if(fade){
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')].filter(x=>x!==c);
@@ -701,8 +704,12 @@ const Upscale=(()=>{
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn')].filter(x=>x!==c);
       d.prepend(c); olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); });
     }
-    if(Inks.want()&&!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors());
-    if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas) upgrade(d,ent,w,h,align,half);
+    if(Inks.want()&&!isTurning()){
+      requestAnimationFrame(()=>Inks.prepareAnchors());
+      if(!ready && (!Fit.on || Fit.inNear(d))) Inks.ensure(ent,cssW,{el:d,prio:0,onReady:()=>{ if(d.isConnected&&String(d.dataset.p)===String(ent.page!=null?ent.page:d.dataset.p)) Inks.swapPage(d,ent,cssW); }});
+    }
+    if(near&&wantAI()&&!d.dataset.interim&&ent&&ent.canvas) upgrade(d,ent,w,h,align,half);
+    if(near&&active()&&!ready&&!(ent.sharp&&ent.sharp.width)) requestAnimationFrame(()=>{ try{ if(active()&&(!Fit.on||Fit.inNear(d))) ensureSharp(ent); }catch(e){} });
     return c;
   }
   function onScreen(d){ try{ const st=document.getElementById('stage'); if(!st||!st.classList.contains('fitw')) return true; const r=d.getBoundingClientRect(), s=st.getBoundingClientRect(); return r.bottom>s.top&&r.top<s.bottom; }catch(e){ return true; } }

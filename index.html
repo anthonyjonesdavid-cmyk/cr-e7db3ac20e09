@@ -213,6 +213,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #stage.fitw::-webkit-scrollbar{display:none}
 #stage.fitw #zoomer{position:relative;inset:auto;width:100%;height:auto;transform:none!important}
 #stage.fitw .strip{display:flex;flex-direction:column;width:100%;gap:3px;background:#000}
+#stage.fitw .fit-div{display:flex;align-items:center;justify-content:center;flex:none;height:40px;margin:6px 0;color:#cfcfcf;font:600 13px/1.2 -apple-system,system-ui,sans-serif;letter-spacing:.04em;background:transparent}
+#stage.fitw .fit-div::before,#stage.fitw .fit-div::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.16);margin:0 14px}
+#stage.fitw .fit-div span{max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #stage.fitw .pg{position:relative;left:auto!important;top:auto!important;width:100%;flex:none;background:#111}
 #stage.fitw .view .pg>canvas{box-shadow:none}
 .view{position:absolute;inset:0}
@@ -799,6 +802,16 @@ html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-e
   filter:url(#crInks);
 }
 #reader.inks #stage canvas.inks-baked{filter:none}
+/* v85: cheap preview while the full Inks bake runs in a worker — not the live SVG blur (too heavy to scroll). */
+#reader.inks #stage canvas.inks-approx{filter:grayscale(1) contrast(var(--inks-contrast,1.5)) brightness(var(--inks-brightness,1.2))}
+#stage.fitw .pg>img.pg-ph{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:#111;pointer-events:none;z-index:0}
+#reader.inks #stage img.pg-ph{filter:grayscale(1) contrast(var(--inks-contrast,1.5)) brightness(var(--inks-brightness,1.2))}
+.cf-shuf{position:absolute;top:8px;right:10px;z-index:8;width:36px;height:36px;border-radius:18px;background:rgba(0,0,0,.42);color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.cf-shuf.on{background:#fff;color:#000}
+.cf-shuf:active{background:#ffffff2e}
+.cf-shuf.on:active{background:#ffffffe0}
+.cf-shuf .i{width:18px;height:18px}
+@media (max-width:600px){ .cf-shuf{top:6px;right:6px;width:34px;height:34px} }
 
 #tlFilter.on{background:#fff;color:#000}
 .tlcount{max-width:28vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -1507,6 +1520,7 @@ const IC={
   rack:'<svg class="i" viewBox="0 0 24 24"><path d="M12 2v20M7 22h10"/><rect x="5" y="4" width="14" height="5" rx="1"/><rect x="5" y="11" width="14" height="5" rx="1"/></svg>',
   grid:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 10h18M12 10v11"/></svg>',
   art:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>',
+  shuf:'<svg class="i" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l6 6"/></svg>',
 };
 
 function cover(c){ if(!c.cover) return ''; let u=coverURL.get(c.id); if(!u){ u=URL.createObjectURL(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); coverURL.set(c.id,u); } return u; }
@@ -1670,8 +1684,57 @@ function carryRow(from,to){ const p=rowPrefs(); if(!p.saved&&!p.hidden.length) r
 const CF_MAX=50, CF_WIN=10;
 // v42: Home carousel in release order, oldest -> newest (same dates as the Timeline: yours > embedded/looked-up > file name > estimate); undated at the end.
 // Circular, so the newest wraps to the oldest. It opens on the issue you read most recently (in-progress first), else on the oldest.
-function heroList(){ const t=c=>{ const d=dateOf(c); return d?ymOf(d):Infinity; };
+function chronoHero(){ const t=c=>{ const d=dateOf(c); return d?ymOf(d):Infinity; };
   return comics.slice().sort((a,b)=>{ const x=t(a), y=t(b); return x!==y?(x===Infinity?1:y===Infinity?-1:x-y):(a.series||'').localeCompare(b.series||'')||byIssue(a,b); }); }
+function carouselOrder(){ return store.get('carouselOrder','chrono')==='shuffle'?'shuffle':'chrono'; }
+let _shufIds=null, _shufSig='';
+function repairShuffle(L){
+  if(L.length<2) return L;
+  for(let pass=0;pass<3;pass++){
+    let dirty=false;
+    for(let i=0;i<L.length;i++){
+      const j=(i+1)%L.length;
+      if(L[i].id!==L[j].id) continue;
+      dirty=true;
+      let sw=-1;
+      for(let k=2;k<L.length;k++){
+        const x=(i+k)%L.length, prev=(x-1+L.length)%L.length, next=(x+1)%L.length;
+        if(L[x].id!==L[i].id && L[prev].id!==L[j].id && L[next].id!==L[i].id){ sw=x; break; }
+      }
+      if(sw>=0){ const t=L[j]; L[j]=L[sw]; L[sw]=t; }
+    }
+    if(!dirty) break;
+  }
+  return L;
+}
+function reshuffleHero(base){
+  const L=base.slice();
+  for(let i=L.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const t=L[i]; L[i]=L[j]; L[j]=t; }
+  repairShuffle(L);
+  _shufIds=L.map(c=>c.id); _shufSig=base.map(c=>c.id).join('|');
+  return L; }
+function shuffledHero(base){
+  const sig=base.map(c=>c.id).join('|');
+  if(_shufIds&&_shufSig===sig){
+    const m=new Map(base.map(c=>[c.id,c]));
+    const out=_shufIds.map(id=>m.get(id)).filter(Boolean);
+    if(out.length===base.length) return out;
+  }
+  return reshuffleHero(base); }
+function heroList(){ const base=chronoHero(); return carouselOrder()==='shuffle'?shuffledHero(base):base; }
+function setCarouselOrder(v,opts){
+  const o=opts||{}, next=v==='shuffle'?'shuffle':'chrono', prev=carouselOrder();
+  store.set('carouselOrder',next);
+  if(next==='shuffle'&&(prev!=='shuffle'||o.reshuffle)){ _shufIds=null; _shufSig=''; }
+  if(!o.silent && ui.tab==='home') renderHome();
+  else syncShufBtn();
+  return next; }
+function shufBtnHTML(){ const on=carouselOrder()==='shuffle';
+  return `<button type="button" class="icbtn cf-shuf${on?' on':''}" id="cfShuffle" aria-pressed="${on?'true':'false'}" title="${on?'Shuffled':'Release order'}" aria-label="${on?'Shuffled covers. Tap for release order.':'Shuffle covers'}">${IC.shuf}</button>`; }
+function syncShufBtn(){ const b=$('#cfShuffle'); if(!b) return; const on=carouselOrder()==='shuffle';
+  b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');
+  b.setAttribute('title',on?'Shuffled':'Release order');
+  b.setAttribute('aria-label',on?'Shuffled covers. Tap for release order.':'Shuffle covers'); }
 function heroStart(L){ const read=L.filter(c=>c.lastRead).sort((a,b)=>b.lastRead-a.lastRead), c=read.find(inProg)||read[0]; return c?L.indexOf(c):0; }
 const cfItemsHTML=L=>L.map((c,i)=>`<div class="cf-item" data-i="${i}" data-id="${c.id}" style="display:none"><img alt="${esc(c.title)}" decoding="async" draggable="false"><div class="dim"></div></div>`).join('');
 // series page carousel: strictly by issue number (ascending), then title
@@ -1695,7 +1758,7 @@ function renderHome(){
     else if(k.startsWith('q:')){ const q=queues.find(x=>'q:'+x.id===k); if(q) rows+=queueRowHTML(q); }
     else { const s=k.slice(2); if(groups.has(s)) rows+=rowHTML(s,groups.get(s).sort(byIssue),'series',s); } });
   // Home rows: Recently Added + one per series only (Unread/Finished live as Library filter chips)
-  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero"><div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
+  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero">${shufBtnHTML()}<div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
   CF.mount($('#cf'),cf); const st=heroStart(cf); if(st){ CF.pos=st; CF.size(); }
 }
 
@@ -1862,6 +1925,8 @@ const makeCF=()=>({items:[],pos:0,el:null,cw:240,sp:180,raf:0,shown:-1,
 
 const CF=makeCF(), SCF=makeCF();
 addEventListener('resize',()=>{ clearTimeout(CF.rt); CF.rt=setTimeout(()=>{ CF.size(); SCF.size(); },80); });
+document.addEventListener('click',e=>{ const b=e.target.closest('#cfShuffle'); if(!b) return; e.preventDefault(); e.stopPropagation();
+  setCarouselOrder(carouselOrder()==='shuffle'?'chrono':'shuffle'); }, true);
 
 /* ---------- Library ---------- */
 const FILTERS=[['all','All'],['unread','Unread'],['progress','In Progress'],['finished','Finished']];
@@ -2566,7 +2631,7 @@ const CANVAS_BUDGET=IS_IOS? 44e6 : 90e6;   // pixels (~4 bytes each): ~170 MB on
 function entCanvases(e){ const a=[]; if(!e) return a; if(e.canvas) a.push(e.canvas); if(e.inks) a.push(e.inks); if(e.sharp) a.push(e.sharp); if(e.ai) a.push(e.ai); if(e.inksPrev) for(const k in e.inksPrev) if(e.inksPrev[k]) a.push(e.inksPrev[k]); return a; }
 function canvasOwned(c){ for(const e of cache.values()) if(e.canvas===c||e.inks===c||e.sharp===c||e.ai===c||(e.inksPrev&&Object.values(e.inksPrev).includes(c))) return true;
   return typeof Upscale!=='undefined'&&Upscale.holds(c); }
-function releaseCanvas(c){ if(!c||!(c.width||c.height)||c.isConnected||canvasOwned(c)) return false; freeCanvas(c); return true; }
+function releaseCanvas(c,force){ if(!c||!(c.width||c.height)) return false; if(c.isConnected) return false; if(!force&&canvasOwned(c)) return false; freeCanvas(c); return true; }
 function releaseTree(root){ if(root) root.querySelectorAll('canvas').forEach(c=>{ if(!c.isConnected) releaseCanvas(c); }); }
 function liveCanvases(){ const s=new Set(); cache.forEach(e=>entCanvases(e).forEach(c=>s.add(c))); zoomer.querySelectorAll('canvas').forEach(c=>s.add(c));
   if(typeof Upscale!=='undefined'&&Upscale.memCanvases) Upscale.memCanvases().forEach(c=>s.add(c)); return s; }
@@ -2585,7 +2650,7 @@ function memTrim(hard){ if(trimming) return; trimming=true; try{
 } finally{ trimming=false; } }   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
 // the entry must already be out of the cache: each layer is released unless it's still on screen or held elsewhere
-function freeEntry(e){ if(!e) return; const cs=entCanvases(e); e.inks=null; e.inksKey=null; e.inksPrev=null; e.inksPrevKey=null; e.sharp=null; e.sharpKey=null; e.ai=null; e.gone=true; cs.forEach(releaseCanvas); }
+function freeEntry(e){ if(!e) return; const cs=entCanvases(e); e.inks=null; e.inksKey=null; e.inksPrev=null; e.inksPrevKey=null; e.sharp=null; e.sharpKey=null; e.ai=null; e.gone=true; cs.forEach(c=>releaseCanvas(c,!c.isConnected)); }
 // drop an entry's enhanced layers (Inks, anchors, sharpen; AI stays in the upscaler's own cache) but keep the plain page
 function stripEnhanced(e,evenShown){ if(!e) return; const cs=[];
   if(e.inks&&(evenShown||!e.inks.isConnected)){ cs.push(e.inks); e.inks=null; e.inksKey=null; }
@@ -2598,7 +2663,7 @@ function cachePut(k,e){ if(cache.has(k)){ freeEntry(e); return cache.get(k); } c
     for(const [ok,oe] of cache){ if(ok===k||pinned.has(ok)) continue; cache.delete(ok); cachePx-=oe.px; freeEntry(oe); evicted=true; break; }
     if(!evicted) break; }
   const had=pinned.has(k); pinned.add(k); try{ memTrim(); } finally{ if(!had) pinned.delete(k); } return e; }
-function cacheAny(i){ const pre=i+'|'; let best=null; for(const [k,e] of cache) if(k.startsWith(pre)&&(!best||e.px>best.px)) best=e; return best; }
+function cacheAny(i,cid){ const pre=(cid||(R.comic&&R.comic.id)||'x')+'|'+i+'|'; let best=null; for(const [k,e] of cache) if(k.startsWith(pre)&&(!best||e.px>best.px)) best=e; return best; }
 function cacheClear(){ const all=[...cache.values()]; cache.clear(); cachePx=0; all.forEach(freeEntry); }
 
 /* ---- priority job queue: one pdf.js render at a time, nearest pages first ---- */
@@ -2614,16 +2679,24 @@ function pump(){ if(running>=1) return; let best=null; for(const j of jobs.value
     .catch(e=>best.reject(e)).finally(()=>{ jobs.delete(best.key); running--; pump(); }); }
 function dropJobs(pred){ for(const [k,j] of jobs) if(!j.started&&pred(j)){ jobs.delete(k); j.reject({stale:true}); } }
 
-const keyFor=(i,w,h)=>`${i}|${Math.round(w*DPR)}x${Math.round(h*DPR)}`;
+const keyFor=(i,w,h,cid)=>`${cid||(R.comic&&R.comic.id)||'x'}|${i}|${Math.round(w*DPR)}x${Math.round(h*DPR)}`;
+const currentBook=()=>({comic:R.comic,doc:R.doc,n:R.n,aspects:R.aspects,seq:R.seq,skip:R.skip});
+function bookOf(cid){ if(typeof Fit!=='undefined'&&Fit.bookOf){ const b=Fit.bookOf(cid); if(b) return b; } return currentBook(); }
 let aspectT=0;
-function noteAspect(i,a){ const old=R.aspects[i]; R.aspects[i]=a; if(i>0&&!R.comic.pageAspect&&a>0.3&&a<1.15){ R.comic.pageAspect=a; /* persisted with the next position save: no extra DB write mid-gesture */ if(R.spread){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) renderView(); },30); return; } }
+function noteAspect(i,a,book){ const aspects=book&&book.aspects||R.aspects, comic=book&&book.comic||R.comic; const old=aspects[i]; aspects[i]=a; if(book&&comic&&R.comic&&comic.id!==R.comic.id) return;
+  /* still update R.aspects (same array when this is the open issue) */ if(i>0&&!R.comic.pageAspect&&a>0.3&&a<1.15){ R.comic.pageAspect=a; /* persisted with the next position save: no extra DB write mid-gesture */ if(R.spread){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) renderView(); },30); return; } }
   if(Fit.on&&Fit.wantSingle()&&((old||0)>SPREAD_AR)!==(a>SPREAD_AR)){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(Fit.on) Fit.relayout(); },30); return; }
   if(R.spread) return;   // spread geometry doesn't depend on individual page shapes
   if(R.half&&old&&(old>WIDE)!==(a>WIDE)&&i>0){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) relayout(true); },30); return; } if(old&&Math.abs(old-a)/a>0.03&&R.viewEl&&pagesOf(R.views[R.vi]).includes(i)){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) renderView(); },30); } }
-function requestPage(i,w,h,prio){ const key=keyFor(i,w,h); const e=cacheGet(key); if(e) return Promise.resolve(e); const doc=R.doc;
-  if(i===R.n) return enqueue(key,'page',i,prio,async()=>{ const c=await drawEndCard(w,h); return cachePut(key,{canvas:c,px:c.width*c.height,page:i}); });
-  return enqueue(key,'page',i,prio,async()=>{ if(window.__crSlow) await new Promise(r=>setTimeout(r,window.__crSlow)); const page=await doc.getPage(i+1); const vp=page.getViewport({scale:1}); noteAspect(i,vp.width/vp.height);
-    const c=await renderToCanvas(page,w,h,DPR,BASE_MAX_PX); page.cleanup(); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,native:{w:vp.width,h:vp.height}}); }); }
+function requestPage(i,w,h,prio,book){ book=book||currentBook(); const cid=book.comic&&book.comic.id, key=keyFor(i,w,h,cid), e=cacheGet(key); if(e) return Promise.resolve(e); const doc=book.doc, n=book.n!=null?book.n:R.n;
+  if(i===n) return enqueue(key,'page',i,prio,async()=>{ const c=await drawEndCard(w,h); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid}); });
+  return enqueue(key,'page',i,prio,async()=>{ if(window.__crSlow) await new Promise(r=>setTimeout(r,window.__crSlow)); const page=await doc.getPage(i+1); const vp=page.getViewport({scale:1}); noteAspect(i,vp.width/vp.height,book);
+    const c=await renderToCanvas(page,w,h,DPR,BASE_MAX_PX); page.cleanup();
+    if(Fit.on&&!fitWants(i,cid,key)){ freeCanvas(c); throw {stale:true}; }
+    return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid,native:{w:vp.width,h:vp.height}}); }); }
+function fitWants(i,cid,key){ if(!Fit.on||!Fit._win||!Fit._win.keep) return true;
+  for(const d of Fit._win.keep){ if(+d.dataset.p===i&&(!cid||d.dataset.cid===cid||!d.dataset.cid)) return true; if(key&&Fit.keyOf(d)===key) return true; }
+  return false; }
 
 /* ---- v32 diagnostics: pixel size of the largest image embedded in a page (scan resolution), vs the page's size on screen ---- */
 async function pageSourceRes(i){ const doc=R.doc; if(!doc) return null; const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), ops=await pg.getOperatorList(); let best=null;
@@ -2690,18 +2763,39 @@ function copyOf(ent){ const src=bmpOf(ent); if(!(src.width*src.height)) throw ne
 // v76: if the cache bitmap is not already in the DOM, use it directly — a full copy of a 2-up retina page is expensive
 function adoptCanvas(ent){ const src=bmpOf(ent); if(!src||!(src.width*src.height)) throw new Error('released bitmap'); if(!src.isConnected) return src; return copyOf(ent); }
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
-function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:align}); if(half) d.dataset.half=half; else delete d.dataset.half; const fw=half?w*2:w;
+function thumbKey(i,cid){ return (cid||(R.comic&&R.comic.id)||'')+'|'+i; }
+function pagePlaceholder(d,i,label,cid){
+  if(d.querySelector('canvas:not(.tile)')) return;
+  d.classList.add('loading'); cid=cid||d.dataset.cid||(R.comic&&R.comic.id);
+  const book=bookOf(cid), u=R.thumbs.get(thumbKey(i,cid));
+  if(u){ let img=d.querySelector('img.pg-ph');
+    if(!img){ img=document.createElement('img'); img.className='pg-ph'; img.alt=''; img.decoding='async'; img.draggable=false; d.prepend(img); }
+    if(img.getAttribute('src')!==u) img.src=u;
+    d.querySelectorAll('.phn').forEach(x=>x.remove()); d.dataset.ph='thumb'; return; }
+  if(!d.querySelector('.phn')){ const ph=document.createElement('span'); ph.className='phn'; const n=book&&book.n!=null?book.n:R.n; ph.textContent=label!=null?label:(i===n?'':(typeof Fit!=='undefined'&&Fit.labelOf?Fit.labelOf(i,d.dataset.half||null,book):(i+1))); d.prepend(ph); }
+  d.dataset.ph='num'; if(i<(book&&book.n!=null?book.n:R.n)) scheduleThumb(i,cid); }
+function paintPlaceholders(i,cid){ if(!R.viewEl) return;
+  const sel='.pg.loading[data-p="'+i+'"]'+(cid?'[data-cid="'+cid+'"]':'');
+  R.viewEl.querySelectorAll(sel).forEach(d=>{ if(!cid||d.dataset.cid===cid) pagePlaceholder(d,i,d.querySelector('.phn')&&d.querySelector('.phn').textContent,d.dataset.cid||cid); }); }
+
+function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:align}); if(half) d.dataset.half=half; else delete d.dataset.half;
+  if(!d.dataset.cid&&R.comic) d.dataset.cid=R.comic.id; const fw=half?w*2:w;
   const show=ent=>{ if(isTurning()&&d.querySelector('canvas')&&!d.classList.contains('loading')&&!d.dataset.interim) return;
     if(!ent||ent.gone||!ent.canvas||!(ent.canvas.width*ent.canvas.height)) throw new Error('page bitmap was released');   // v84: re-render instead of showing an empty canvas
-    d.classList.remove('loading');
+    d.classList.remove('loading'); delete d.dataset.ph;
     if(typeof Upscale!=='undefined'){ Upscale.paint(d,ent,w,h,align,half,false); return; }
-    const src=Inks.want()?inksOf(ent,half?w*2:w):ent; const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); }); if(Inks.want()){ c.classList.add('inks-baked'); placeCanvas(c,w,h,align); d.prepend(c); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); } else { placeCanvas(c,w,h,align); d.prepend(c); } };
-  const e=cacheGet(keyFor(i,fw,h)); if(e){ try{ show(e); return; }catch(err){ /* keep what's on screen; render it again below */ } }
-  const any=cacheAny(i); let shown=false; if(any&&any!==e){ try{ show(any); d.dataset.interim='1'; shown=true; }catch(err){} }
-  if(!shown&&!d.querySelector('canvas')){ d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i+1; d.prepend(ph); }
+    // v85: the plain (or already-baked) page goes on screen immediately; a pending Inks bake never holds a black box
+    const ready=Inks.want()&&inksReady(ent,half?w*2:w), src=ready?{canvas:ent.inks}:ent;
+    const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
+    if(Inks.want()){ c.classList.add(ready?'inks-baked':'inks-approx'); placeCanvas(c,w,h,align); d.prepend(c); if(!ready&&(!Fit.on||Fit.inNear(d))) Inks.ensure(ent,half?w*2:w,{el:d,prio:0}); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); }
+    else { placeCanvas(c,w,h,align); d.prepend(c); } };
+  const cid=d.dataset.cid||(R.comic&&R.comic.id), book=bookOf(cid);
+  const e=cacheGet(keyFor(i,fw,h,cid)); if(e){ try{ show(e); return; }catch(err){ /* keep what's on screen; render it again below */ } }
+  const any=cacheAny(i,cid); let shown=false; if(any&&any!==e){ try{ show(any); d.dataset.interim='1'; shown=true; }catch(err){} }
+  if(!shown&&!d.querySelector('canvas')) pagePlaceholder(d,i,null,cid);
   // v32: an interim (a cached render made for another size/orientation) is only a placeholder: the exact-size render is always requested,
   // and re-requested if its job was dropped, so a visible page can never stay on a lower-resolution bitmap
-  const want=(n)=>requestPage(i,fw,h,prio).then(ent=>{ if(d.isConnected&&d.dataset.p==String(i)&&!d.dataset.hi){ show(ent); delete d.dataset.interim; } })
+  const want=(n)=>requestPage(i,fw,h,prio,book).then(ent=>{ if(Fit.on&&d.isConnected&&!Fit.inKeep(d)){ return; } if(d.isConnected&&d.dataset.p==String(i)&&d.dataset.cid==(cid||'')&&!d.dataset.hi){ show(ent); delete d.dataset.interim; } })
     .catch(()=>{ if(n<3&&d.isConnected&&d.dataset.p==String(i)&&R.viewEl&&R.viewEl.contains(d)) setTimeout(()=>{ if(d.isConnected) want(n+1); },60); });
   want(0); }
 function pageEl(i,r,align,cls,half){ const d=document.createElement('div'); d.className=cls||'pg'; d.style.width=r.w+'px'; d.style.height=r.h+'px';
@@ -2720,9 +2814,9 @@ function renderView(){
 function pinAround(){ pinned.clear();
   [-2,-1,0,1,2].forEach(d=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv);
     visualPages(v).forEach((p,j)=>{ if(p==null) return; pinned.add(keyFor(p,hv?g[j].w*2:g[j].w,g[j].h)); }); }); }
-function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(typeof Upscale!=='undefined'&&Upscale.active()) Upscale.ensureSharp(ent); if(typeof Upscale!=='undefined'&&Upscale.wantAI()) Upscale.enqueue(ent,{cssW,prio:2}); if(Inks.want()) inksOf(ent,cssW); }catch(e){} }
+function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(typeof Upscale!=='undefined'&&Upscale.active()) Upscale.ensureSharp(ent); if(typeof Upscale!=='undefined'&&Upscale.wantAI()) Upscale.enqueue(ent,{cssW,prio:2}); if(Inks.want()) Inks.ensure(ent,cssW,{prio:2}); }catch(e){} }
 function destReady(t){ if(t==null||t<0||t>=R.views.length) return true; const v=R.views[t], hv=halfOf(t), g=geom(v,hv);
-  return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e) return false; if(Inks.want()&&!e.inks){ warmEnt(e,w); return !!e.inks; } return true; }); }
+  return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e||!e.canvas||!e.canvas.width) return false; if(Inks.want()&&!inksReady(e,w)) warmEnt(e,w); return true; }); }
 function prefetch(){ pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
   [1,-1,2,-2].forEach((d,k)=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv), vis=visualPages(v);
     vis.forEach((p,j)=>{ if(p==null) return; want.add(p); const w=hv?g[j].w*2:g[j].w, h=g[j].h; requestPage(p,w,h,1+k).then(ent=>warmEnt(ent,w)).catch(()=>{}); }); });   // adjacent halves share their sheet's render
@@ -2868,10 +2962,14 @@ function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src
 function inksBase(ent){ return (typeof Upscale!=='undefined'&&Upscale.baseCanvas(ent))||ent.canvas; }
 // v84: the sharpen layer under a baked Inks layer may have been shed for memory; bring it back before a rebake
 function inksSrcForBake(ent){ if(typeof Upscale!=='undefined'&&Upscale.active()&&!(ent.sharp&&ent.sharp.width)) try{ Upscale.ensureSharp(ent); }catch(e){} return inksBase(ent); }
-function inksOf(ent,cssW){ const src=inksBase(ent), p=inksParams(), key=p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+src.width+'x'+src.height;
+function inksKeyOf(ent,cssW,src){ const p=inksParams(), c=src||inksBase(ent); return p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+(c?c.width:0)+'x'+(c?c.height:0); }
+// v85: never bake on the main thread during a paint — that left the page black until the bake finished.
+// Return a cached bake if we have one, otherwise the plain page; Inks.ensure() finishes the bake in the worker.
+function inksOf(ent,cssW){ const src=inksBase(ent), key=inksKeyOf(ent,cssW,src);
   if(ent.inks&&ent.inksKey===key) return {canvas:ent.inks};
-  if(Inks._deferBake) return ent.inks?{canvas:ent.inks}:{canvas:src};
-  const old=ent.inks; ent.inks=bakeInksCanvas(inksSrcForBake(ent),cssW,p.amount,p.sigmaCss,inksToneFn(p)); ent.inksKey=key; releaseCanvas(old); return {canvas:ent.inks}; }
+  if(typeof Inks!=='undefined'&&Inks.ensure) Inks.ensure(ent,cssW);
+  return {canvas:src}; }
+function inksReady(ent,cssW){ if(!ent) return false; const src=inksBase(ent); return !!(ent.inks&&ent.inks.width&&ent.inksKey===inksKeyOf(ent,cssW,src)); }
 
 /* v73: process RGBA in a worker so a full-quality bake does not stall the slider */
 const INKS_PROCESS_SRC=String.raw`const INKS_MASK=[1,1,1,1,0.67,0,0,0,0,0,0];
@@ -2937,8 +3035,8 @@ function bakeInksAsync(src,cssW,amount,sigmaCss,toneArr){
       return new Promise((resolve,reject)=>{ inksWkWait.set(id,{resolve,reject});
         try{ wk.postMessage({id,width:w,height:h,buffer:img.data.buffer,cssW,amount,sigmaCss,tone:toneArr},[img.data.buffer]); }
         catch(e){ inksWkWait.delete(id); reject(e); } })
-        .then(({buffer,width,height})=>canvasFromBuf(buffer,width,height)); }
-    return afterFrame().then(()=>bakeInksCanvas(src,cssW,amount,sigmaCss,toneFn(toneArr)));
+        .then(async({buffer,width,height})=>{ if(window.__crInksDelay) await new Promise(r=>setTimeout(r,+window.__crInksDelay||0)); return canvasFromBuf(buffer,width,height); }); }
+    return afterFrame().then(async()=>{ if(window.__crInksDelay) await new Promise(r=>setTimeout(r,+window.__crInksDelay||0)); return bakeInksCanvas(src,cssW,amount,sigmaCss,toneFn(toneArr)); });
   });
 }
 function bakeInksManyAsync(src,cssW,jobs){
@@ -2955,6 +3053,7 @@ function bakeInksManyAsync(src,cssW,jobs){
 
 const Inks={
   _stT:0, _raf:0, _idleT:0, _live:null, _drag:false, _deferBake:false, _gen:0, _bakeP:null, _shownAt:0.5, _anchorQ:Promise.resolve(),
+  _ensQ:[], _ensBusy:false,
   want(){ return store.get('inks',false)===true; },
   strength(){ return this._live!=null?inksClampStrength(this._live):inksClampStrength(store.get('inksStrength',0.5)); },
   dragging(){ return this._drag; },
@@ -2984,9 +3083,42 @@ const Inks={
       this._idleT=setTimeout(()=>{ this._drag=false; this.endDrag(); },250); return this; }
     this._drag=false; clearTimeout(this._idleT); store.set('inksStrength',s); this._live=null; this.sync(); this.commitBake(); return this; },
   refresh(){ if(!R.comic||!R.doc) return; if(Fit.on){ if(R.viewEl) R.viewEl.querySelectorAll('.pg').forEach(d=>{ delete d.dataset.w; delete d.dataset.h; }); Fit.fillVisible(); } else renderView(); },
+  /* v85: bake Inks in the worker, ahead of the scroll, and swap over the plain page when ready. Never holds a black box. */
+  inksKey(ent,cssW){ return inksKeyOf(ent,cssW); },
+  ensure(ent,cssW,opts){
+    if(!this.want()||!ent||!ent.canvas||ent.gone||!(ent.canvas.width*ent.canvas.height)) return;
+    const o=opts||{}, prio=o.prio==null?1:o.prio;
+    if(inksReady(ent,cssW)){ if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
+    const hit=this._ensQ.find(j=>j.ent===ent);
+    if(hit){ if(o.onReady){ const prev=hit.onReady; hit.onReady=e=>{ try{prev&&prev(e);}catch(er){} try{o.onReady(e);}catch(er){} }; } if(cssW&&!hit.cssW) hit.cssW=cssW; if(o.el) hit.el=o.el; if(prio<hit.prio){ hit.prio=prio; this._ensQ.sort((a,b)=>a.prio-b.prio); } return; }
+    this._ensQ.push({ent,cssW,prio,el:o.el,onReady:o.onReady}); this._ensQ.sort((a,b)=>a.prio-b.prio); this._pumpEnsure(); },
+  retarget(keep,vis){
+    if(!keep) return;
+    this._ensQ=this._ensQ.filter(j=>{ const p=j.ent&&j.ent.page; return p==null||keep.has(+p); });
+    this._ensQ.forEach(j=>{ const p=j.ent&&j.ent.page; if(p==null) return; j.prio=(vis&&vis.has(+p))?0:Math.max(1,j.prio); });
+    this._ensQ.sort((a,b)=>a.prio-b.prio); },
+  _pumpEnsure(){
+    if(this._ensBusy||!this._ensQ.length) return;
+    const job=this._ensQ.shift(); this._ensBusy=true;
+    const finish=()=>{ this._ensBusy=false; this._pumpEnsure(); };
+    this._bakeOne(job.ent,job.cssW).then(ok=>{
+      if(ok&&job.onReady) try{ job.onReady(job.ent); }catch(e){}
+      else if(ok&&job.el&&job.el.isConnected) this.swapPage(job.el, job.ent, job.cssW||this.cssWOf(job.el));
+    }).catch(()=>{}).finally(finish); },
+  async _bakeOne(ent,cssW){
+    if(!ent||ent.gone||!this.want()) return false;
+    const src0=inksSrcForBake(ent); if(!src0||!(src0.width*src0.height)) return false;
+    const w=cssW||src0.width, p=inksStrengthParams(this.strength());
+    const key=p.amount+'|'+p.sigmaCss+'|tbl:'+p.toneStr+'|'+w+'|'+src0.width+'x'+src0.height;
+    if(ent.inks&&ent.inksKey===key) return true;
+    let baked=null;
+    try{ baked=await bakeInksAsync(src0,w,p.amount,p.sigmaCss,p.tone); }catch(e){ try{ baked=bakeInksCanvas(src0,w,p.amount,p.sigmaCss,toneFn(p.tone)); }catch(e2){ return false; } }
+    if(!baked||ent.gone){ releaseCanvas(baked); return false; }
+    if(this.strength()!==undefined){ /* still inks */ }
+    const was=ent.inks; ent.inks=baked; ent.inksKey=key; releaseCanvas(was); return true; },
   pageEls(){ return [...(R.viewEl||zoomer).querySelectorAll('.pg[data-p]')]; },
   entryOf(d){ const i=+d.dataset.p; if(!Number.isFinite(i)) return null; const half=d.dataset.half, w=+d.dataset.w, h=+d.dataset.h, fw=half?w*2:w;
-    return (w&&h&&cacheGet(keyFor(i,fw,h)))||cacheAny(i); },
+    return (w&&h&&cacheGet(keyFor(i,fw,h,d.dataset.cid)))||cacheAny(i,d.dataset.cid); },
   cssWOf(d){ const half=d.dataset.half, w=+d.dataset.w; return half?w*2:(w||d.clientWidth||0); },
   showPreview(s){
     if(!this.want()||!readerEl) return;
@@ -3080,13 +3212,19 @@ const Inks={
     }
   },
   swapPage(d,ent,cssW){
+    if(!d||!d.isConnected||!ent||!(ent.inks&&ent.inks.width)) return;
     const half=d.dataset.half||null, w=+d.dataset.w, h=+d.dataset.h, align=d.dataset.a||'c';
-    const src={canvas:ent.inks||ent.canvas};
-    const c=half?halfCopy(src,half):copyOf(src); c.classList.add('inks-baked');
+    const src={canvas:ent.inks};
+    let c; try{ c=half?halfCopy(src,half):((ent.inks.isConnected)?copyOf(src):adoptCanvas(src)); }catch(e){ return; }
+    c.classList.add('inks-baked');
     placeCanvas(c,w||d.clientWidth,h||d.clientHeight,align);
-    const old=d.querySelector('canvas.inks-baked');
-    d.prepend(c);
-    if(old&&old!==c){ old.remove(); releaseCanvas(old); }
+    const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),img.pg-ph,.phn')].filter(x=>x!==c);
+    const fade=olds.some(x=>x.tagName==='CANVAS');
+    d.classList.remove('loading'); delete d.dataset.ph;
+    if(fade){ c.classList.add('up-in'); d.prepend(c); requestAnimationFrame(()=>requestAnimationFrame(()=>c.classList.add('on')));
+      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); c.classList.remove('up-in','on'); };
+      c.addEventListener('transitionend',done,{once:true}); setTimeout(done,420); }
+    else { d.prepend(c); olds.forEach(o=>{ o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); }
   }
 };
 Inks.sync();
@@ -3107,17 +3245,32 @@ Inks.sync();
 /* ================= v63: Fit width (continuous vertical scroll) ================= */
 /* v67: 1-up splits a wide scanned two-page image into halves, each at full width */
 const Fit={
-  on:false, cur:0, curH:null, io:null, lock:false, pins:new Set(), _trimRaf:0, KEEP:2,
+  on:false, cur:0, curH:null, io:null, lock:false, pins:new Set(), _trimRaf:0, _idleT:0, _y0:0, _t0:0, vy:0, dir:1, KEEP:2, AHEAD:4, BEHIND:2,
+  chain:[], _extending:false,
   want(){ return store.get('fitWidth',false)===true; },
   wantSingle(){ return store.get('fitSingle',false)===true; },
-  isWide(i){ return i<R.n&&(R.aspects[i]||0)>SPREAD_AR; },
-  hasWide(){ return (R.seq||[]).some(i=>this.isWide(i)); },
-  items(){ const out=[], split=this.wantSingle();
-    for(const i of R.seq){ if(split&&this.isWide(i)) (R.rtl?['R','L']:['L','R']).forEach(h=>out.push({p:i,h})); else out.push({p:i,h:null}); }
-    out.push({p:R.n,h:null}); return out; },
-  units(){ return this.items().filter(x=>x.p<R.n); },
+  bookOf(cid){ if(!cid) return this.chain&&this.chain.find(b=>R.comic&&b.comic.id===R.comic.id)||this.chain&&this.chain[0]||currentBook();
+    return (this.chain||[]).find(b=>b.comic.id===cid)||null; },
+  currentBook(){ return this.bookOf(R.comic&&R.comic.id)||currentBook(); },
+  isWideOf(b,i){ const n=b&&b.n!=null?b.n:R.n, asp=b&&b.aspects||R.aspects; return i<n&&(asp[i]||0)>SPREAD_AR; },
+  isWide(i){ return this.isWideOf(this.currentBook(),i); },
+  hasWide(){ const b=this.currentBook(); return (b.seq||R.seq||[]).some(i=>this.isWideOf(b,i)); },
+  items(){ const books=(this.on&&this.chain&&this.chain.length)?this.chain:[currentBook()];
+    const out=[], split=this.wantSingle();
+    books.forEach((b,bi)=>{ const cid=b.comic&&b.comic.id, seq=b.seq||[], n=b.n!=null?b.n:R.n;
+      if(bi) out.push({kind:'div',p:-1,h:null,book:b,cid,title:b.comic.title});
+      for(const i of seq){ if(split&&this.isWideOf(b,i)) (R.rtl?['R','L']:['L','R']).forEach(h=>out.push({kind:'pg',p:i,h,book:b,cid}));
+        else out.push({kind:'pg',p:i,h:null,book:b,cid}); }
+    });
+    const last=books[books.length-1], nx=last&&nextIssue(last.comic);
+    if(last&&!nx) out.push({kind:'pg',p:last.n,h:null,book:last,cid:last.comic&&last.comic.id,end:true});
+    return out; },
+  units(){ const cid=R.comic&&R.comic.id, b=this.currentBook(), n=b&&b.n!=null?b.n:R.n;
+    return this.items().filter(x=>x.kind!=='div'&&x.cid===cid&&x.p<n); },
   unitIndex(){ const u=this.units(); const i=u.findIndex(x=>x.p===this.cur&&(x.h||null)===(this.curH||null)); return i>=0?i:Math.max(0,u.findIndex(x=>x.p===this.cur)); },
-  labelOf(p,h){ if(p>=R.n) return ''; if(this.wantSingle()){ const k=this.units().findIndex(x=>x.p===p&&(x.h||null)===(h||null)); return k>=0?k+1:ordOf(p)+1; } return ordOf(p)+1; },
+  labelOf(p,h,book){ const b=book||this.currentBook(), n=b&&b.n!=null?b.n:R.n; if(p>=n) return '';
+    if(this.wantSingle()){ const cid=b.comic&&b.comic.id, k=this.items().filter(x=>x.kind!=='div'&&x.cid===cid&&x.p<n).findIndex(x=>x.p===p&&(x.h||null)===(h||null)); return k>=0?k+1:((b.seq||R.seq).indexOf(p)+1||p+1); }
+    const seq=b.seq||R.seq||[]; const k=seq.indexOf(p); return (k>=0?k:p)+1; },
   sync(){ const b=$('#rFit'); if(!b) return; b.classList.toggle('on',this.on); b.setAttribute('aria-pressed',this.on?'true':'false'); },
   toggle(){ this.set(!this.on); },
   toggleSingle(){ store.set('fitSingle',!this.wantSingle());
@@ -3127,90 +3280,199 @@ const Fit={
     this.build(); updateChrome(); saveSoon(); },
   set(on){ store.set('fitWidth',!!on); if(!R.comic||!R.doc){ this.sync(); return; } if(!!on===this.on){ this.sync(); return; } if(on) this.enter(); else this.leave(); },
   pageNow(){ if(this.on) return this.cur; const ps=pagesOf(R.views[R.vi]||[]).filter(p=>p!=null); return ps.length?ps[0]:(R.comic&&R.comic.page||0); },
-  el(p,h){ if(h){ const n=zoomer.querySelector('.pg[data-p="'+p+'"][data-half="'+h+'"]'); if(n) return n; } return zoomer.querySelector('.pg[data-p="'+p+'"]'); },
-  list(){ return this.items().map(x=>x.p); },
-  sizeOf(i,h){ const W=stage.clientWidth, ar0=(R.aspects[i]||R.comic.aspect||0.66)||0.66, ar=h?ar0/2:ar0; return {w:W,h:Math.max(1,Math.round(W/ar))}; },
+  el(p,h,cid){ cid=cid||(R.comic&&R.comic.id); const root=zoomer;
+    if(h){ const n=cid?root.querySelector('.pg[data-p="'+p+'"][data-half="'+h+'"][data-cid="'+cid+'"]'):null; if(n) return n;
+      const m=root.querySelector('.pg[data-p="'+p+'"][data-half="'+h+'"]'); if(m) return m; }
+    if(cid){ const n=root.querySelector('.pg[data-p="'+p+'"][data-cid="'+cid+'"]'); if(n) return n; }
+    return root.querySelector('.pg[data-p="'+p+'"]'); },
+  list(){ return this.items().filter(x=>x.kind!=='div').map(x=>x.p); },
+  sizeOf(i,h,book){ const b=book||this.currentBook()||currentBook(), W=stage.clientWidth, asp=b.aspects||R.aspects, comic=b.comic||R.comic;
+    const ar0=(asp[i]||(comic&&comic.aspect)||0.66)||0.66, ar=h?ar0/2:ar0; return {w:W,h:Math.max(1,Math.round(W/ar))}; },
   enter(){ cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } resetZoom(false); freeHi();
     const keep=this.pageNow(), keepH=this.wantSingle()?((R.comic&&R.comic.half)||null):null; this.on=true; this.cur=keep; this.curH=keepH;
+    this.resetChain();
     R.spread=false; R.half=false; buildViews(); R.vi=clamp(viewOfPage(keep),0,R.views.length-1);
     this.build(); this.sync(); updateChrome(); saveSoon(); },
   leave(){ const keep=this.cur; this.teardown(); this.on=false;
     R.spread=wantSpread(); R.half=wantHalf(); buildViews(); R.vi=clamp(viewOfPage(keep,this.curH),0,R.views.length-1);
     renderView(); this.sync(); },
-  teardown(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._trimRaf){ cancelAnimationFrame(this._trimRaf); this._trimRaf=0; } this.pins.forEach(k=>pinned.delete(k)); this.pins.clear(); stage.classList.remove('fitw'); if(this._onScroll) stage.removeEventListener('scroll',this._onScroll); this.lock=false; },
+  resetChain(){ this.dropExtraDocs(); this.chain=[currentBook()]; this._extending=false; },
+  dropExtraDocs(){ const cur=R.doc; (this.chain||[]).forEach(b=>{ if(b.doc&&b.doc!==cur){ try{ b.doc.destroy(); }catch(e){} b.doc=null; } }); },
+  teardown(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._trimRaf){ cancelAnimationFrame(this._trimRaf); this._trimRaf=0; } clearTimeout(this._idleT); this._idleT=0; this.vy=0; this.pins.forEach(k=>pinned.delete(k)); this.pins.clear(); stage.classList.remove('fitw'); if(this._onScroll) stage.removeEventListener('scroll',this._onScroll); this.lock=false; this.dropExtraDocs(); this.chain=[]; this._extending=false; },
+  mkDiv(book){ const d=document.createElement('div'); d.className='fit-div'; d.dataset.cid=book.comic.id; d.dataset.div='1';
+    d.innerHTML='<span>'+esc(book.comic.title||'Next issue')+'</span>'; return d; },
+  mkPage(it){ const i=it.p, h=it.h, book=it.book||this.bookOf(it.cid)||currentBook(), r=this.sizeOf(i,h,book), d=document.createElement('div');
+    d.className='pg loading'; d.dataset.p=i; d.dataset.cid=book.comic&&book.comic.id||''; if(h) d.dataset.half=h; if(it.end) d.dataset.end='1';
+    d.style.width=r.w+'px'; d.style.height=r.h+'px'; pagePlaceholder(d,i,this.labelOf(i,h,book),d.dataset.cid); return d; },
   build(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._onScroll) stage.removeEventListener('scroll',this._onScroll);
+    if(!this.chain||!this.chain.length) this.resetChain();
     stage.classList.add('fitw'); zoomer.style.transform=''; zoomer.classList.remove('anim');
     const view=document.createElement('div'); view.className='view strip';
-    this.items().forEach(({p:i,h})=>{ const r=this.sizeOf(i,h), d=document.createElement('div'); d.className='pg loading'; d.dataset.p=i; if(h) d.dataset.half=h;
-      d.style.width=r.w+'px'; d.style.height=r.h+'px';
-      const ph=document.createElement('span'); ph.className='phn'; ph.textContent=i===R.n?'':this.labelOf(i,h); d.appendChild(ph); view.appendChild(d); });
+    this.items().forEach(it=>{ view.appendChild(it.kind==='div'?this.mkDiv(it.book):this.mkPage(it)); });
     const oldView=R.viewEl; zoomer.replaceChildren(view); R.viewEl=view; releaseTree(oldView);
-    this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting) this.fill(en.target); else this.vacate(en.target); }),{root:stage,rootMargin:'120% 0px',threshold:0});
+    this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting) this.fill(en.target); else if(!this.inKeep(en.target)) this.vacate(en.target); }),{root:stage,rootMargin:'250% 0px',threshold:0});
     view.querySelectorAll('.pg').forEach(d=>this.io.observe(d));
     this._onScroll=()=>this.onScroll(); stage.addEventListener('scroll',this._onScroll,{passive:true});
-    this.lock=true; const el=this.el(this.cur,this.curH); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); this.trimSoon(); },
+    this.lock=true; const el=this.el(this.cur,this.curH,R.comic&&R.comic.id); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); this.trimSoon(); this.extendSoon(); },
   relayout(){ if(!this.on||!R.viewEl) return;
-    const want=this.items(), have=[...R.viewEl.querySelectorAll('.pg')].map(d=>({p:+d.dataset.p,h:d.dataset.half||null}));
-    const same=want.length===have.length&&want.every((x,i)=>x.p===have[i].p&&(x.h||null)===(have[i].h||null));
+    const want=this.items(), have=[...R.viewEl.children].map(d=>d.classList.contains('fit-div')?{kind:'div',cid:d.dataset.cid}:{kind:'pg',p:+d.dataset.p,h:d.dataset.half||null,cid:d.dataset.cid});
+    const same=want.length===have.length&&want.every((x,i)=>x.kind===(have[i].kind||'pg')&&(x.cid||'')===(have[i].cid||'')&&(x.kind==='div'||(x.p===have[i].p&&(x.h||null)===(have[i].h||null))));
     if(!same){ this.build(); updateChrome(); return; }
     const el=this.el(this.cur,this.curH), frac=el?(stage.scrollTop-el.offsetTop)/Math.max(1,el.offsetHeight):0;
-    want.forEach(({p:i,h})=>{ const d=this.el(i,h), r=this.sizeOf(i,h); if(!d) return; d.style.width=r.w+'px'; d.style.height=r.h+'px'; const cv=d.querySelector('canvas:not(.tile)'); if(cv) placeCanvas(cv,r.w,r.h,'c'); });
+    want.forEach(it=>{ if(it.kind==='div') return; const d=this.el(it.p,it.h,it.cid), r=this.sizeOf(it.p,it.h,it.book); if(!d) return; d.style.width=r.w+'px'; d.style.height=r.h+'px'; const cv=d.querySelector('canvas:not(.tile)'); if(cv) placeCanvas(cv,r.w,r.h,'c'); });
     this.lock=true; const n=this.el(this.cur,this.curH); if(n) stage.scrollTop=n.offsetTop+frac*n.offsetHeight; this.lock=false; this.fillVisible(); updateChrome(); },
-  fill(d){ if(!d||!d.isConnected) return; const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h);
-    if(!this.inKeep(d)) return;   // v84: only pages near the screen hold bitmaps
+  fill(d,prio){ if(!d||!d.isConnected||d.classList.contains('fit-div')) return; const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h,this.bookOf(d.dataset.cid));
+    if(!this.inKeep(d)) return;   // v84/v85: only the lookahead window holds bitmaps
     const cv=d.querySelector('canvas:not(.tile)');
-    if(d.dataset.w==String(r.w)&&d.dataset.h==String(r.h)&&cv&&cv.width>0&&!d.dataset.interim&&!d.classList.contains('loading')) return;
-    fillPage(d,i,r.w,r.h,'c',0,h); },
+    if(d.dataset.w==String(r.w)&&d.dataset.h==String(r.h)&&cv&&cv.width>0&&!d.dataset.interim&&!d.classList.contains('loading')){
+      if(Inks.want()&&this.inNear(d)){ const ent=Inks.entryOf(d); if(ent&&!inksReady(ent,h?r.w*2:r.w)) Inks.ensure(ent,h?r.w*2:r.w,{el:d,prio:prio||1}); }
+      return; }
+    fillPage(d,i,r.w,r.h,'c',prio||0,h); },
   vacate(d){ if(!d||(+d.dataset.p===this.cur&&(d.dataset.half||null)===(this.curH||null))) return;
-    if(!d.querySelector('canvas')&&d.classList.contains('loading')) return;
-    const gone=[...d.querySelectorAll('canvas,.phn,.inks-prev')]; gone.forEach(x=>x.remove()); gone.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); else releaseTree(x); }); d.classList.remove('inks-live');
+    if(this.inKeep(d)) return;   // v85: never drop a page that's still in the lookahead window (IO used to)
+    if(!d.querySelector('canvas')&&d.classList.contains('loading')&&d.querySelector('img.pg-ph,.phn')) return;
+    const gone=[...d.querySelectorAll('canvas,.phn,img.pg-ph,.inks-prev')]; gone.forEach(x=>x.remove()); gone.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); else releaseTree(x); }); d.classList.remove('inks-live');
     delete d.dataset.interim; delete d.dataset.hi; delete d.dataset.w; delete d.dataset.h;
-    d.classList.add('loading'); const ph=document.createElement('span'); ph.className='phn'; ph.textContent=(+d.dataset.p===R.n)?'':this.labelOf(+d.dataset.p,d.dataset.half||null); d.prepend(ph); },
-  fillVisible(){ if(!R.viewEl) return; const y0=stage.scrollTop, y1=y0+stage.clientHeight, pad=stage.clientHeight*1.2;
-    this.window();
-    R.viewEl.querySelectorAll('.pg').forEach(d=>{ const t=d.offsetTop, b=t+d.offsetHeight; if(b>=y0-pad&&t<=y1+pad) this.fill(d); }); },
+    pagePlaceholder(d,+d.dataset.p,this.labelOf(+d.dataset.p,d.dataset.half||null,this.bookOf(d.dataset.cid)),d.dataset.cid);
+    const p=+d.dataset.p, cid=d.dataset.cid;
+    for(const [k,e] of [...cache]){ if(e.page===p&&(!cid||e.cid===cid||k.startsWith(cid+'|'))&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); } }
+  },
+  fillVisible(){ if(!R.viewEl) return; this.prefetch(); },
   /* ---- v84: bounded memory in continuous scroll ----
-     visible pages are pinned in the bitmap cache; pages within KEEP of the screen keep their bitmaps (and enhanced layers);
-     everything further away is released and re-rendered on return. Upscale work follows the screen. */
-  window(){ const out={vis:[],keep:new Set(),lo:0,hi:-1,els:[]}; if(!R.viewEl) return out;
+     v85: lookahead is directional and grows with flick speed (at least 4 ahead, 2 behind).
+     Plain pages are requested as soon as scrolling starts. Enhanced layers (Inks / Sharpen / AI)
+     stay on the nearby pages (visible ±2). Everything further away is released after the scroll idles. */
+  span(){ const fast=Math.abs(this.vy)>1.15; const ahead=fast?6:(Math.abs(this.vy)>.55?5:this.AHEAD), behind=fast?1:this.BEHIND;
+    return this.dir>=0?{ahead,behind}:{ahead:behind,behind:ahead}; },
+  window(){ const out={vis:[],keep:new Set(),near:new Set(),lo:0,hi:-1,els:[],ahead:this.AHEAD,behind:this.BEHIND}; if(!R.viewEl) return out;
     const els=[...R.viewEl.querySelectorAll('.pg')], y0=stage.scrollTop, y1=y0+stage.clientHeight; out.els=els;
     let a=-1,b=-1; els.forEach((d,i)=>{ const t=d.offsetTop, bt=t+d.offsetHeight; if(bt>y0&&t<y1){ out.vis.push(d); if(a<0) a=i; b=i; } });
-    if(a<0){ const k=Math.max(0,els.indexOf(this.el(this.cur,this.curH))); a=b=k; }
-    out.lo=Math.max(0,a-this.KEEP); out.hi=Math.min(els.length-1,b+this.KEEP);
+    if(a<0){ const k=Math.max(0,els.indexOf(this.el(this.cur,this.curH))); a=b=Math.max(0,k); }
+    const sp=this.span(); out.ahead=sp.ahead; out.behind=sp.behind;
+    const back=this.dir>=0?sp.behind:sp.ahead, fwd=this.dir>=0?sp.ahead:sp.behind;
+    out.lo=Math.max(0,a-back); out.hi=Math.min(els.length-1,b+fwd);
+    const inksOn=typeof Inks!=='undefined'&&Inks.want(), sharpOn=typeof Upscale!=='undefined'&&Upscale.active&&Upscale.active();
+    const maxKeep=(inksOn&&sharpOn)?3:(inksOn||sharpOn)?4:6;
+    while(out.hi-out.lo+1>maxKeep){ if(this.dir>=0){ if(out.lo<a) out.lo++; else if(out.hi>b) out.hi--; else break; }
+      else { if(out.hi>b) out.hi--; else if(out.lo<a) out.lo++; else break; } }
     for(let i=out.lo;i<=out.hi;i++) out.keep.add(els[i]);
+    // Enhanced copies (Inks / Sharpen / AI) only on the most-visible page, so a 4-page keep stays under the iPad budget.
+    let best=null,bestH=-1;
+    (out.vis.length?out.vis:[els[a]].filter(Boolean)).forEach(d=>{ const t=d.offsetTop, ov=Math.min(t+d.offsetHeight,y1)-Math.max(t,y0); if(ov>bestH){ bestH=ov; best=d; } });
+    if(best) out.near.add(best);
     this._win=out; return out; },
-  inKeep(d){ const w=this._win; if(!w||!w.els.length||!w.els[0].isConnected) return true; if(!w.els.includes(d)) return true; return w.keep.has(d); },
-  keyOf(d){ const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h); return keyFor(i,h?r.w*2:r.w,r.h); },
-  trimSoon(){ if(!this._trimRaf) this._trimRaf=requestAnimationFrame(()=>{ this._trimRaf=0; this.trim(); }); },
-  trim(){ if(!this.on||!R.viewEl) return; const w=this.window();
+  inKeep(d){ const w=this._win; if(!w||!w.els.length||!w.els[0].isConnected){ this.window(); return !!(this._win&&this._win.keep&&this._win.keep.has(d)); } return w.keep.has(d); },
+  inNear(d){ const w=this._win&&this._win.els.length&&this._win.els[0].isConnected?this._win:this.window(); return !!(w&&w.near&&w.near.has(d)); },
+  keyOf(d){ const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h,this.bookOf(d.dataset.cid)); return keyFor(i,h?r.w*2:r.w,r.h,d.dataset.cid); },
+  // fire as soon as the finger moves — don't wait for scroll-end
+  prefetch(){ if(!this.on||!R.viewEl) return; const w=this.window();
+    w.keep.forEach(d=>{ const dist=w.els.indexOf(d)-(w.vis.length?w.els.indexOf(w.vis[0]):0); this.fill(d, Math.max(0,Math.abs(dist)));
+      const i=+d.dataset.p, cid=d.dataset.cid, b=this.bookOf(cid); if(i<(b&&b.n!=null?b.n:R.n)) scheduleThumb(i,cid); });
+    // thumbs a little further still, so a fast flick has something other than black
+    for(let i=w.hi+1;i<=Math.min(w.els.length-1,w.hi+3);i++){ const el=w.els[i], p=+el.dataset.p, cid=el.dataset.cid, b=this.bookOf(cid); if(p<(b&&b.n!=null?b.n:R.n)) scheduleThumb(p,cid); }
+    if(typeof Inks!=='undefined'&&Inks.want()&&Inks.retarget){ const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p)); Inks.retarget(keepP,visP); }
+  },
+  trimSoon(){ if(!this._trimRaf) this._trimRaf=requestAnimationFrame(()=>{ this._trimRaf=0; this.trim(false); }); },
+  trimIdle(){ clearTimeout(this._idleT); this._idleT=setTimeout(()=>{ this._idleT=0; this.vy=0; this.trim(true); },180); },
+  trim(release){ if(!this.on||!R.viewEl) return; const w=this.window();
     this.pins.forEach(k=>pinned.delete(k)); this.pins.clear();
-    w.vis.forEach(d=>{ const k=this.keyOf(d); this.pins.add(k); pinned.add(k); });
-    const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p));
+    w.keep.forEach(d=>{ const k=this.keyOf(d); this.pins.add(k); pinned.add(k); });
+    const keepP=new Set(), visP=new Set(), nearP=new Set();
+    const pk=d=>(d.dataset.cid||'')+'|'+d.dataset.p;
+    w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p)); w.near.forEach(d=>nearP.add(pk(d)));
+    // v85: always vacate outside the lookahead window, even mid-scroll, so a long flick cannot pile up every page's bitmap.
+    // Enhanced copies (Inks / Sharpen / AI) stay only on nearby pages (visible ±2). Never pin-only-visible (that evicted lookahead and left black pages).
     w.els.forEach(d=>{ if(!w.keep.has(d)&&(d.querySelector('canvas')||d.dataset.interim)) this.vacate(d); });
-    cache.forEach(e=>{ if(e.page!=null&&!keepP.has(e.page)) stripEnhanced(e); });
+    const keepK=new Set(); w.keep.forEach(d=>keepK.add(this.keyOf(d)));
+    dropJobs(j=>j.kind==='page'&&!keepK.has(j.key));
+    cache.forEach(e=>{ if(e.page!=null&&!nearP.has((e.cid||'')+'|'+e.page)&&!nearP.has('|' + e.page)) stripEnhanced(e); });
+    if(typeof Inks!=='undefined'&&Inks.retarget) Inks.retarget(keepP,visP);
     if(typeof Upscale!=='undefined'){ Upscale.retarget(keepP,visP);
-      if(Upscale.wantAI()&&!Upscale.paused()) w.vis.forEach(d=>{ const ent=Inks.entryOf(d); if(ent&&ent.canvas&&ent.canvas.width&&!ent.aiSkip&&!(ent.aiDone&&ent.ai&&ent.ai.width)&&!Upscale.isPending(ent)&&d.querySelector('canvas')&&!d.dataset.interim) Upscale.upgrade(d,ent,+d.dataset.w||d.clientWidth,+d.dataset.h||d.clientHeight,d.dataset.a||'c',d.dataset.half||null); }); }
-    const y0=stage.scrollTop, y1=y0+stage.clientHeight, pad=stage.clientHeight*1.2;
-    w.keep.forEach(d=>{ const t=d.offsetTop, b=t+d.offsetHeight; if(b>=y0-pad&&t<=y1+pad) this.fill(d); });
+      if(Upscale.wantAI()&&!Upscale.paused()) w.near.forEach(d=>{ const ent=Inks.entryOf(d); if(ent&&ent.canvas&&ent.canvas.width&&!ent.aiSkip&&!(ent.aiDone&&ent.ai&&ent.ai.width)&&!Upscale.isPending(ent)&&d.querySelector('canvas')&&!d.dataset.interim) Upscale.upgrade(d,ent,+d.dataset.w||d.clientWidth,+d.dataset.h||d.clientHeight,d.dataset.a||'c',d.dataset.half||null); }); }
+    this.prefetch();
     memTrim(); },
   // memory is still over budget: release off-screen pages' bitmaps, farthest from the screen first
   shed(lim){ if(!R.viewEl) return; const w=this._win&&this._win.els.length&&this._win.els[0].isConnected?this._win:this.window(); const vis=new Set(w.vis);
     const mid=w.vis.length?w.els.indexOf(w.vis[0]):0;
-    const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
-    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p; for(const [k,e] of [...cache]) if(e.page===p&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); } this.vacate(d); }
+    const keepSet=w.keep instanceof Set?w.keep:new Set(w.keep||[]); const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&!keepSet.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
+    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p;
+      for(const [k,e] of [...cache]) if(e.page===p&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); }
+      const keep=this.inKeep; this.inKeep=()=>false; try{ this.vacate(d); } finally{ this.inKeep=keep; } }
     cache.forEach(e=>{ if(livePx()>lim&&!e.gone) stripEnhanced(e,true); }); },
   onScroll(){ if(this.lock||!this.on||!R.viewEl) return;
-    hideUI(); this.trimSoon();   // v64: scrolling the issue hides the bars (programmatic scrolls run under this.lock and never reach here)
-    const y=stage.scrollTop+Math.min(56,stage.clientHeight*.1);
+    hideUI();
+    const now=performance.now(), yTop=stage.scrollTop;
+    if(this._t0){ const dt=Math.max(8,now-this._t0), dy=yTop-this._y0; this.vy=this.vy*0.4+(dy/dt)*0.6; if(Math.abs(dy)>2) this.dir=dy>=0?1:-1; }
+    this._t0=now; this._y0=yTop;
+    this.prefetch(); this.trimSoon(); this.trimIdle(); this.extendSoon();   // v85: start loading the next pages on the first scroll tick
+    const y=yTop+Math.min(56,stage.clientHeight*.1);
     let cur=null; R.viewEl.querySelectorAll('.pg').forEach(d=>{ if(d.offsetTop<=y) cur=d; });
-    if(!cur) return; const p=+cur.dataset.p, h=cur.dataset.half||null; if(p===this.cur&&(h||null)===(this.curH||null)) return;
+    if(!cur) return; const p=+cur.dataset.p, h=cur.dataset.half||null, cid=cur.dataset.cid;
+    if(cid&&R.comic&&cid!==R.comic.id){ this.adopt(cid,p,h); return; }
+    if(p===this.cur&&(h||null)===(this.curH||null)) return;
     this.cur=p; this.curH=h; R.vi=clamp(viewOfPage(p<R.n?p:R.n),0,R.views.length-1); updateChrome(); saveSoon(); },
-  goTo(p,h){ if(!this.on) return; const q=p>=R.n?R.n:(R.seq.includes(p)?p:(R.seq.find(i=>i>=p)??R.seq[R.seq.length-1]??0));
+  goTo(p,h,cid){ if(!this.on) return; cid=cid||(R.comic&&R.comic.id);
+    if(cid&&R.comic&&cid!==R.comic.id){ const b=this.bookOf(cid); if(b){ this.adopt(cid,p,h); const el=this.el(this.cur,this.curH,cid); if(el){ this.lock=true; stage.scrollTop=el.offsetTop; this.lock=false; } this.fillVisible(); return; } }
+    const q=p>=R.n?R.n:(R.seq.includes(p)?p:(R.seq.find(i=>i>=p)??R.seq[R.seq.length-1]??0));
     let hh=null;
     if(this.wantSingle()&&this.isWide(q)&&q<R.n){ const ord=R.rtl?['R','L']:['L','R']; hh=(h&&ord.includes(h))?h:(this.cur===q&&this.curH&&ord.includes(this.curH)?this.curH:ord[0]); }
     this.cur=q; this.curH=hh; R.vi=clamp(viewOfPage(q),0,R.views.length-1);
-    this.lock=true; const el=this.el(q,hh); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); updateChrome(); saveSoon(); },
-  step(dir){ if(!this.on) return; const L=this.items(), k=Math.max(0,L.findIndex(x=>x.p===this.cur&&(x.h||null)===(this.curH||null))); const t=L[clamp(k+dir,0,L.length-1)]; this.goTo(t.p,t.h); }
+    this.lock=true; const el=this.el(q,hh,cid); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); updateChrome(); saveSoon(); },
+  step(dir){ if(!this.on) return; const L=this.items().filter(x=>x.kind!=='div'), cid=R.comic&&R.comic.id;
+    const k=Math.max(0,L.findIndex(x=>x.p===this.cur&&(x.h||null)===(this.curH||null)&&(!cid||x.cid===cid))); const t=L[clamp(k+dir,0,L.length-1)]; if(!t) return; this.goTo(t.p,t.h,t.cid); },
+  extendSoon(){ if(!this.on||!R.viewEl||this._extending) return; const chain=this.chain||[]; if(!chain.length) return;
+    const last=chain[chain.length-1], first=chain[0], H=stage.clientHeight, y0=stage.scrollTop, y1=y0+H;
+    if(this.dir>=0&&last&&nextIssue(last.comic)){ const pgs=[...R.viewEl.querySelectorAll('.pg[data-cid="'+last.comic.id+'"]')]; const tip=pgs[pgs.length-1];
+      if(tip&&tip.offsetTop-y1<H*3) this.extend(1); }
+    if(this.dir<=0&&first&&prevIssue(first.comic)){ const tip=R.viewEl.querySelector('.pg[data-cid="'+first.comic.id+'"]');
+      if(tip&&tip.offsetTop+tip.offsetHeight>y0-H*2) this.extend(-1); } },
+  async extend(dir){ if(this._extending||!this.on) return; dir=dir>=0?1:-1;
+    const edge=dir>0?(this.chain||[])[this.chain.length-1]:(this.chain||[])[0]; if(!edge) return;
+    const nxt=dir>0?nextIssue(edge.comic):prevIssue(edge.comic); if(!nxt) return;
+    if((this.chain||[]).some(b=>b.comic.id===nxt.id)) return;
+    this._extending=true;
+    try{ const book=await this.loadBook(nxt); if(!this.on||!R.viewEl) { try{ book.doc.destroy(); }catch(e){} return; }
+      if((this.chain||[]).some(b=>b.comic.id===book.comic.id)){ try{ book.doc.destroy(); }catch(e){} return; }
+      if(dir>0) this.appendBook(book); else this.prependBook(book);
+    }catch(e){ console.warn('fit extend',e); }
+    finally{ this._extending=false; } },
+  async loadBook(c){ const doc=await openPdf(new IDBSource(c.id,c.size)); const n=doc.numPages;
+    let aspects; if(Array.isArray(c.ars)&&c.ars.length===n) aspects=c.ars.slice();
+    else { aspects=[]; for(let i=0;i<n;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}); aspects.push(+(vp.width/vp.height).toFixed(4)); } c.ars=aspects; }
+    if(c.pages!==n) c.pages=n;
+    const on=c.skipBlack??store.get('skipBlack',true), sk=new Set(on?[...(c.blackPages||[]),...(c.whitePages||[])].filter(p=>p>0&&p<n):[]), seq=[];
+    for(let i=0;i<n;i++) if(!sk.has(i)) seq.push(i);
+    return {comic:c,doc,n,aspects,seq,skip:sk}; },
+  appendBook(book){ const prev=this.chain[this.chain.length-1];
+    if(prev&&R.viewEl) [...R.viewEl.querySelectorAll('.pg[data-end="1"][data-cid="'+prev.comic.id+'"]')].forEach(d=>{ if(this.io) try{ this.io.unobserve(d); }catch(e){} d.remove(); });
+    this.chain.push(book);
+    const frag=document.createDocumentFragment(); frag.appendChild(this.mkDiv(book));
+    this.items().filter(it=>it.kind!=='div'&&it.cid===book.comic.id).forEach(it=>frag.appendChild(this.mkPage(it)));
+    R.viewEl.appendChild(frag);
+    R.viewEl.querySelectorAll('.pg[data-cid="'+book.comic.id+'"]').forEach(d=>{ if(this.io) this.io.observe(d); });
+    this._win=null; this.prefetch(); },
+  prependBook(book){ const oldFirst=R.viewEl.firstChild, prevTop=oldFirst?oldFirst.offsetTop:0;
+    this.chain.unshift(book);
+    const frag=document.createDocumentFragment();
+    this.items().filter(it=>it.kind!=='div'&&it.cid===book.comic.id).forEach(it=>frag.appendChild(this.mkPage(it)));
+    const next=this.chain[1]; if(next) frag.appendChild(this.mkDiv(next));
+    R.viewEl.insertBefore(frag, oldFirst);
+    R.viewEl.querySelectorAll('.pg[data-cid="'+book.comic.id+'"]').forEach(d=>{ if(this.io) this.io.observe(d); });
+    this.lock=true; const add=(oldFirst?oldFirst.offsetTop:0)-prevTop; stage.scrollTop=stage.scrollTop+add; this.lock=false;
+    this._win=null; this.prefetch(); },
+  adopt(cid,p,h){ const book=this.bookOf(cid); if(!book||!book.comic||!book.doc) return;
+    const prev=R.comic;
+    if(prev&&prev.id!==book.comic.id){
+      const pi=(this.chain||[]).findIndex(b=>b.comic.id===prev.id), ni=(this.chain||[]).findIndex(b=>b.comic.id===book.comic.id);
+      if(ni>pi){ const n=this.bookOf(prev.id); prev.page=Math.max(0,(n&&n.n||R.n)-1); prev.half=null; prev.progress=1; prev.lastRead=Date.now(); dbPut(prev).catch(()=>{}); }
+      else saveNow();
+    }
+    R.comic=book.comic; R.doc=book.doc; R.n=book.n; R.aspects=book.aspects; R.seq=book.seq; R.skip=book.skip; R.next=nextIssue(book.comic);
+    this.cur=p; this.curH=h||null;
+    const t=$('#rTitle'); if(t) t.textContent=book.comic.title;
+    try{ history.replaceState({r:book.comic.id},'','#/read/'+book.comic.id); }catch(e){}
+    buildViews(); R.vi=clamp(viewOfPage(p<R.n?p:R.n),0,R.views.length-1);
+    updateChrome(); saveSoon(); }
 };
 
 /* ================= v59: bag-and-board opening + paper curl ================= */
@@ -3676,22 +3938,22 @@ document.addEventListener('keydown',e=>{ if(!R.comic||document.querySelector('.m
   else if(e.key==='Escape'){ if(!$('#pages').classList.contains('hidden')) $('#pages').classList.add('hidden'); else if(Z.s>1.01) resetZoom(true); else $('#rBack').click(); } });
 
 /* ================= Thumbnails, scrubber, page grid ================= */
-function putThumb(i,url){ const old=R.thumbs.get(i); if(old&&old!==url&&typeof old==='string'&&old.startsWith('blob:')) URL.revokeObjectURL(old);
-  R.thumbs.delete(i); R.thumbs.set(i,url); while(R.thumbs.size>400){ const [k,v]=R.thumbs.entries().next().value; if(typeof v==='string'&&v.startsWith('blob:')) URL.revokeObjectURL(v); R.thumbs.delete(k); } }
+function putThumb(i,url,cid){ const k=thumbKey(i,cid); const old=R.thumbs.get(k); if(old&&old!==url&&typeof old==='string'&&old.startsWith('blob:')) URL.revokeObjectURL(old);
+  R.thumbs.delete(k); R.thumbs.set(k,url); while(R.thumbs.size>400){ const [ok,v]=R.thumbs.entries().next().value; if(typeof v==='string'&&v.startsWith('blob:')) URL.revokeObjectURL(v); R.thumbs.delete(ok); } }
 function thumbSize(src){ const s=Math.min(110/src.width,165/src.height,1); return [Math.max(1,Math.round(src.width*s)),Math.max(1,Math.round(src.height*s))]; }
 function downsampleThumb(src){ const [w,h]=thumbSize(src);
   const go=async()=>{ try{ if(typeof createImageBitmap==='function'){ const bmp=await createImageBitmap(src,{resizeWidth:w,resizeHeight:h,resizeQuality:'low'}); const c=document.createElement('canvas'); c.width=bmp.width; c.height=bmp.height; c.getContext('2d').drawImage(bmp,0,0); bmp.close&&bmp.close(); const b=await toBlob(c,.7); freeCanvas(c); return URL.createObjectURL(b); } }catch(e){}
     const c=document.createElement('canvas'); c.width=w; c.height=h; c.getContext('2d').drawImage(src,0,0,w,h); const b=await toBlob(c,.7); freeCanvas(c); return URL.createObjectURL(b); };
   return go(); }
-function thumb(i,prio){ const u=R.thumbs.get(i); if(u){ putThumb(i,u); return Promise.resolve(u); } const e=cacheAny(i);
-  if(e&&e.canvas) return downsampleThumb(e.canvas).then(url=>{ putThumb(i,url); return url; }); const doc=R.doc;
-  return enqueue('t|'+i,'thumb',i,prio==null?8:prio,async()=>{ const page=await doc.getPage(i+1); const c=await renderToCanvas(page,110,165,2,80000); page.cleanup(); const b=await toBlob(c,.7); freeCanvas(c);
-    const url=URL.createObjectURL(b); putThumb(i,url); return url; }); }
+function thumb(i,prio,cid){ const k=thumbKey(i,cid), u=R.thumbs.get(k); if(u){ putThumb(i,u,cid); return Promise.resolve(u); } const book=bookOf(cid), e=cacheAny(i,cid);
+  if(e&&e.canvas) return downsampleThumb(e.canvas).then(url=>{ putThumb(i,url,cid); return url; }); const doc=book&&book.doc||R.doc; if(!doc) return Promise.reject(new Error('no doc'));
+  return enqueue('t|'+k,'thumb',i,prio==null?8:prio,async()=>{ const page=await doc.getPage(i+1); const c=await renderToCanvas(page,110,165,2,80000); page.cleanup(); const b=await toBlob(c,.7); freeCanvas(c);
+    const url=URL.createObjectURL(b); putThumb(i,url,cid); return url; }); }
 const thumbWait=new Set();
-function scheduleThumb(i){ if(i==null||i<0||R.thumbs.has(i)||thumbWait.has(i)||!R.doc) return; thumbWait.add(i);
+function scheduleThumb(i,cid){ cid=cid||(R.comic&&R.comic.id); const k=thumbKey(i,cid); if(i==null||i<0||R.thumbs.has(k)||thumbWait.has(k)||!(bookOf(cid).doc||R.doc)) return; thumbWait.add(k);
   const later=typeof requestIdleCallback==='function'?(fn=>requestIdleCallback(fn,{timeout:120})):(fn=>setTimeout(fn,0));
-  later(()=>{ thumbWait.delete(i); if(!R.doc||R.thumbs.has(i)){ if(scrubPeek) paintBubble(); return; }
-    thumb(i,8).then(()=>{ if(scrubPeek) paintBubble(); }).catch(()=>{}); }); }
+  later(()=>{ thumbWait.delete(k); if(R.thumbs.has(k)){ paintPlaceholders(i,cid); if(scrubPeek) paintBubble(); return; }
+    thumb(i,8,cid).then(()=>{ paintPlaceholders(i,cid); if(scrubPeek) paintBubble(); }).catch(()=>{}); }); }
 const scrub=$('#scrub'), bubble=$('#bubble');
 let scrubLive=null, scrubRaf=0, scrubPeek=false, bubbleHideT=0;
 function scrubCount(){ if(Fit.on) return Fit.units().length||1; if(R.half) return Math.max(1,R.views.length-1); return R.seq.length||1; }
@@ -3710,7 +3972,7 @@ function placeBubble(frac){ const bar=bubble.offsetParent||scrub.parentElement||
   bubble.style.setProperty('--bx',(cx-barR.left)+'px'); }
 function fillSlot(slotEl, info){ const img=slotEl.querySelector('img'); if(!info){ slotEl.classList.add('off'); slotEl.classList.remove('half','L','R','ready'); img.removeAttribute('src'); img.classList.remove('on'); delete img.dataset.p; return; }
   slotEl.classList.remove('off'); slotEl.classList.toggle('half',!!info.h); slotEl.classList.toggle('L',info.h==='L'); slotEl.classList.toggle('R',info.h==='R');
-  img.dataset.p=info.p; const u=R.thumbs.get(info.p); if(u){ if(img.getAttribute('src')!==u) img.src=u; img.classList.add('on'); slotEl.classList.add('ready'); }
+  img.dataset.p=info.p; const u=R.thumbs.get(thumbKey(info.p,info.cid))||R.thumbs.get(info.p); if(u){ if(img.getAttribute('src')!==u) img.src=u; img.classList.add('on'); slotEl.classList.add('ready'); }
   else { if(img.getAttribute('src')) img.removeAttribute('src'); img.classList.remove('on'); slotEl.classList.remove('ready'); scheduleThumb(info.p); } }
 function paintBubble(){ if(!scrubPeek) return; const n=scrubCount(), v=clamp(scrubLive!=null?scrubLive:+scrub.value,1,Math.max(1,n)), frac=n>1?(v-1)/(n-1):0, t=scrubTarget(v);
   let kind=t.kind; if(kind==='page'&&t.wide) kind='wide';
@@ -3744,6 +4006,9 @@ const activeQueue=()=>R.queue?queues.find(q=>q.id===R.queue)||null:null;
 function nextIssue(c){ const q=activeQueue();
   if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(const id of q.items.slice(k+1)){ const n=comics.find(x=>x.id===id); if(n) return n; } return null; }   // reading list order wins
   const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>=0&&k<L.length-1?L[k+1]:null; }
+function prevIssue(c){ const q=activeQueue();
+  if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(let i=k-1;i>=0;i--){ const n=comics.find(x=>x.id===q.items[i]); if(n) return n; } return null; }
+  const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>0?L[k-1]:null; }
 const nextImgs=new Map();
 async function nextCover(n,mw,mh){ const key=`${n.id}|${mw}|${mh}`; if(nextImgs.has(key)) return nextImgs.get(key);
   const doc=await openPdf(new IDBSource(n.id,n.size)); try{ const page=await doc.getPage(1), vp=page.getViewport({scale:1}), cr=n.coverCrop||{x:0,y:0,w:1,h:1};
@@ -4569,12 +4834,15 @@ const Upscale=(()=>{
   // paint helper used by fillPage
   function paint(d,ent,w,h,align,half,fade){
     const cssW=half?w*2:w;
-    if(active() && !(mode==='ai'&&ent.ai)) ensureSharp(ent);
-    const src=Inks.want()?inksOf(ent,cssW):{canvas:baseCanvas(ent)};
+    // v85: never stall the first paint on a Sharpen or Inks bake — show the plain page (with a cheap Inks preview) and upgrade when ready.
+    const ready=typeof Inks!=='undefined'&&Inks.want()&&typeof inksReady==='function'&&inksReady(ent,cssW);
+    const near=!Fit.on||(Fit.inNear&&Fit.inNear(d));
+    if(near&&active() && !(mode==='ai'&&ent.ai) && (ready||(ent.sharp&&ent.sharp.width))) ensureSharp(ent);
+    const src=ready?{canvas:ent.inks}:{canvas:baseCanvas(ent)};
     // v84: the new bitmap is complete before it goes on screen; the old one stays until then and is released once it's off.
     // A bitmap that isn't on screen yet is shown as is (no copy), so AI tiles that land later show up live.
-    const c=half?halfCopy(src,half):((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src));
-    if(Inks.want()) c.classList.add('inks-baked');
+    const c=half?halfCopy(src,half):(src.canvas&&d.contains(src.canvas)?src.canvas:((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src)));
+    if(ready) c.classList.add('inks-baked'); else if(Inks.want()) c.classList.add('inks-approx');
     placeCanvas(c,w,h,align);
     if(fade){
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')].filter(x=>x!==c);
@@ -4587,8 +4855,12 @@ const Upscale=(()=>{
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn')].filter(x=>x!==c);
       d.prepend(c); olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); });
     }
-    if(Inks.want()&&!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors());
-    if(wantAI()&&!d.dataset.interim&&ent&&ent.canvas) upgrade(d,ent,w,h,align,half);
+    if(Inks.want()&&!isTurning()){
+      requestAnimationFrame(()=>Inks.prepareAnchors());
+      if(!ready && (!Fit.on || Fit.inNear(d))) Inks.ensure(ent,cssW,{el:d,prio:0,onReady:()=>{ if(d.isConnected&&String(d.dataset.p)===String(ent.page!=null?ent.page:d.dataset.p)) Inks.swapPage(d,ent,cssW); }});
+    }
+    if(near&&wantAI()&&!d.dataset.interim&&ent&&ent.canvas) upgrade(d,ent,w,h,align,half);
+    if(near&&active()&&!ready&&!(ent.sharp&&ent.sharp.width)) requestAnimationFrame(()=>{ try{ if(active()&&(!Fit.on||Fit.inNear(d))) ensureSharp(ent); }catch(e){} });
     return c;
   }
   function onScreen(d){ try{ const st=document.getElementById('stage'); if(!st||!st.classList.contains('fitw')) return true; const r=d.getBoundingClientRect(), s=st.getBoundingClientRect(); return r.bottom>s.top&&r.top<s.bottom; }catch(e){ return true; } }
@@ -5154,7 +5426,7 @@ const Anim=(()=>{
 })();
 const rAnim=$('#rAnim'); if(rAnim) rAnim.onclick=e=>{ e.stopPropagation(); Anim.start(); };
 /* ================= boot ================= */
-window.__cr={bag:Bag,fit:Fit,inks:Inks,upscale:Upscale,art:{url:artSearchUrl,query:artQuery,open:openOriginalArt},startFlip,useCurl,cancelFlipNow,wake:Wake,bin:{BIN,open:openBin,close:closeBin,to:binTo,dig:binDig},night:{NIGHT,set:setNight,on:nightOn,start:startAuto},rain:Rain,srcRes:pageSourceRes,black:{scan:scanBlack,stats:pageBlackStats,blackStats,async statsOfUrl(u){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1); out.push(await pageBlackStats(pg)); pg.cleanup(); } } finally{ await doc.destroy(); } return out; }},drive:Drive,issueNo,isRangeName,rack:{RK,open:openRack,close:closeRack,items:rackItems,center:rackCenter},online:{onlineDate,volHints,lookupAll,eligible:lkEligible,lookupDate},vols:{lift:liftAccent,bodyOf,titleInk,sample:spineSample,ink:spineInk,inks:spineInks,style:spineStyle,name:spineName,FONTS:SPINE_FONTS,contrast,hexRGB,width:spineW,info:volInfo,dominant:dominantColor},qs:{create:newQueue,seeAll},sale:{of:onSale,key:saleKey,open:openSale},credits:{sheet:actionSheet,hero:heroList,heroStart,of:creditsOf,issues:creatorIssues,open:openCreator,close:closeCreator,norm:crNorm,CRP,data:CREDITS,all:allCreators,openList:openCreators,closeList:closeCreators,meta:pdfCredits,about:{open:openAbout,close:closeAbout,of:notesOf,lookup:lookupNotes,AB,data:()=>NOTES}},dates:{of:dateOf,embed:EMBED_DATES,emb:embDate,weekDate,render:()=>renderShelf(),fromName:dateFromName,lookup:lookupDate,pdfDate,comicInfo:comicInfoDate,TL,open:openTimeline,close:closeTimeline,set:setDate,ov:()=>dateOv,backfill:backfillDates},series:{move:applySeries,rename:renameSeries,merge:mergeSeries,counts:seriesCounts,override:withSeriesOverride,ov:seriesOv,SEL},rows:{keys:rowKeys,prefs:rowPrefs,arrange:arrangeRows},cov:{makeCover,openPdf,IDBSource},R,Z,get flip(){return flip},get animating(){return animating},cache:()=>({n:cache.size,px:cachePx,budget:CACHE_BUDGET}),canvasMem,memTrim,panels:{P,detect:detectPanels,thirds:panelThirds,enter:enterPanels,exit:exitPanels,step:stepPanel,units:unitsOfView,list:panelList,async detectUrl(u,rtl=false){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), wide=vp.width>vp.height*1.15; const cv=await renderToCanvas(pg,wide?760:380,560,1,wide?420000:220000); pg.cleanup(); out.push(wide?{L:panelsOfCanvas(cv,'L',rtl),R:panelsOfCanvas(cv,'R',rtl)}:panelsOfCanvas(cv,'',rtl)); freeCanvas(cv); } } finally{ await doc.destroy(); } return out; }},CF,SCF,go,jumpTo,jumpToView,toggleUI,scheduleHi,get comics(){return comics},get queues(){return queues},kickBlack};
+window.__cr={bag:Bag,fit:Fit,inks:Inks,upscale:Upscale,art:{url:artSearchUrl,query:artQuery,open:openOriginalArt},startFlip,useCurl,cancelFlipNow,wake:Wake,bin:{BIN,open:openBin,close:closeBin,to:binTo,dig:binDig},night:{NIGHT,set:setNight,on:nightOn,start:startAuto},rain:Rain,srcRes:pageSourceRes,black:{scan:scanBlack,stats:pageBlackStats,blackStats,async statsOfUrl(u){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1); out.push(await pageBlackStats(pg)); pg.cleanup(); } } finally{ await doc.destroy(); } return out; }},drive:Drive,issueNo,isRangeName,rack:{RK,open:openRack,close:closeRack,items:rackItems,center:rackCenter},online:{onlineDate,volHints,lookupAll,eligible:lkEligible,lookupDate},vols:{lift:liftAccent,bodyOf,titleInk,sample:spineSample,ink:spineInk,inks:spineInks,style:spineStyle,name:spineName,FONTS:SPINE_FONTS,contrast,hexRGB,width:spineW,info:volInfo,dominant:dominantColor},qs:{create:newQueue,seeAll},sale:{of:onSale,key:saleKey,open:openSale},credits:{sheet:actionSheet,hero:heroList,heroStart,of:creditsOf,issues:creatorIssues,open:openCreator,close:closeCreator,norm:crNorm,CRP,data:CREDITS,all:allCreators,openList:openCreators,closeList:closeCreators,meta:pdfCredits,about:{open:openAbout,close:closeAbout,of:notesOf,lookup:lookupNotes,AB,data:()=>NOTES}},dates:{of:dateOf,embed:EMBED_DATES,emb:embDate,weekDate,render:()=>renderShelf(),fromName:dateFromName,lookup:lookupDate,pdfDate,comicInfo:comicInfoDate,TL,open:openTimeline,close:closeTimeline,set:setDate,ov:()=>dateOv,backfill:backfillDates},series:{move:applySeries,rename:renameSeries,merge:mergeSeries,counts:seriesCounts,override:withSeriesOverride,ov:seriesOv,SEL},rows:{keys:rowKeys,prefs:rowPrefs,arrange:arrangeRows},cov:{makeCover,openPdf,IDBSource},R,Z,get flip(){return flip},get animating(){return animating},cache:()=>({n:cache.size,px:cachePx,budget:CACHE_BUDGET}),canvasMem,memTrim,fitStats:()=>({on:Fit.on,cur:Fit.cur,vy:Fit.vy,dir:Fit.dir,cache:cache.size,cachePx,pinned:pinned.size,live:canvasMem(),win:Fit._win?{lo:Fit._win.lo,hi:Fit._win.hi,vis:Fit._win.vis.length,keep:Fit._win.keep.size,ahead:Fit._win.ahead,behind:Fit._win.behind}:null,domCanv:document.querySelectorAll('#stage canvas').length,chain:(Fit.chain||[]).map(x=>({id:x.comic&&x.comic.id,title:x.comic&&x.comic.title,n:x.n})),comic:R.comic&&{id:R.comic.id,title:R.comic.title,page:R.comic.page,progress:R.comic.progress}}),carousel:{order:carouselOrder,set:setCarouselOrder,list:heroList,chrono:chronoHero,shuffled:()=>carouselOrder()==='shuffle'},panels:{P,detect:detectPanels,thirds:panelThirds,enter:enterPanels,exit:exitPanels,step:stepPanel,units:unitsOfView,list:panelList,async detectUrl(u,rtl=false){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), wide=vp.width>vp.height*1.15; const cv=await renderToCanvas(pg,wide?760:380,560,1,wide?420000:220000); pg.cleanup(); out.push(wide?{L:panelsOfCanvas(cv,'L',rtl),R:panelsOfCanvas(cv,'R',rtl)}:panelsOfCanvas(cv,'',rtl)); freeCanvas(cv); } } finally{ await doc.destroy(); } return out; }},CF,SCF,go,jumpTo,jumpToView,toggleUI,scheduleHi,get comics(){return comics},get queues(){return queues},kickBlack};
 // v57 (thumbs stored as ArrayBuffers, not Blobs: Blobs in IndexedDB are unreliable in WebKit)
 // v57: snapshot ~30 small random cover thumbnails (JPEG Blobs in IndexedDB 'cr-splash') for the next launch's panorama.
 // Saved ~1 s after Home is up, and again when the app is hidden/closed (iOS often suspends a Home Screen app well before 5 s).

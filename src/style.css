@@ -165,6 +165,9 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #stage.fitw::-webkit-scrollbar{display:none}
 #stage.fitw #zoomer{position:relative;inset:auto;width:100%;height:auto;transform:none!important}
 #stage.fitw .strip{display:flex;flex-direction:column;width:100%;gap:3px;background:#000}
+#stage.fitw .fit-div{display:flex;align-items:center;justify-content:center;flex:none;height:40px;margin:6px 0;color:#cfcfcf;font:600 13px/1.2 -apple-system,system-ui,sans-serif;letter-spacing:.04em;background:transparent}
+#stage.fitw .fit-div::before,#stage.fitw .fit-div::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.16);margin:0 14px}
+#stage.fitw .fit-div span{max-width:70%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #stage.fitw .pg{position:relative;left:auto!important;top:auto!important;width:100%;flex:none;background:#111}
 #stage.fitw .view .pg>canvas{box-shadow:none}
 .view{position:absolute;inset:0}
@@ -751,6 +754,16 @@ html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-e
   filter:url(#crInks);
 }
 #reader.inks #stage canvas.inks-baked{filter:none}
+/* v85: cheap preview while the full Inks bake runs in a worker — not the live SVG blur (too heavy to scroll). */
+#reader.inks #stage canvas.inks-approx{filter:grayscale(1) contrast(var(--inks-contrast,1.5)) brightness(var(--inks-brightness,1.2))}
+#stage.fitw .pg>img.pg-ph{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;display:block;background:#111;pointer-events:none;z-index:0}
+#reader.inks #stage img.pg-ph{filter:grayscale(1) contrast(var(--inks-contrast,1.5)) brightness(var(--inks-brightness,1.2))}
+.cf-shuf{position:absolute;top:8px;right:10px;z-index:8;width:36px;height:36px;border-radius:18px;background:rgba(0,0,0,.42);color:#fff;box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.cf-shuf.on{background:#fff;color:#000}
+.cf-shuf:active{background:#ffffff2e}
+.cf-shuf.on:active{background:#ffffffe0}
+.cf-shuf .i{width:18px;height:18px}
+@media (max-width:600px){ .cf-shuf{top:6px;right:6px;width:34px;height:34px} }
 
 #tlFilter.on{background:#fff;color:#000}
 .tlcount{max-width:28vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

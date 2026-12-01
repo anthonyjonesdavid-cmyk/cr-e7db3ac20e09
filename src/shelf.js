@@ -27,6 +27,7 @@ const IC={
   rack:'<svg class="i" viewBox="0 0 24 24"><path d="M12 2v20M7 22h10"/><rect x="5" y="4" width="14" height="5" rx="1"/><rect x="5" y="11" width="14" height="5" rx="1"/></svg>',
   grid:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 10h18M12 10v11"/></svg>',
   art:'<svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg>',
+  shuf:'<svg class="i" viewBox="0 0 24 24"><path d="M16 3h5v5M4 20 21 3M21 16v5h-5M15 15l6 6M4 4l6 6"/></svg>',
 };
 
 function cover(c){ if(!c.cover) return ''; let u=coverURL.get(c.id); if(!u){ u=URL.createObjectURL(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); coverURL.set(c.id,u); } return u; }
@@ -190,8 +191,57 @@ function carryRow(from,to){ const p=rowPrefs(); if(!p.saved&&!p.hidden.length) r
 const CF_MAX=50, CF_WIN=10;
 // v42: Home carousel in release order, oldest -> newest (same dates as the Timeline: yours > embedded/looked-up > file name > estimate); undated at the end.
 // Circular, so the newest wraps to the oldest. It opens on the issue you read most recently (in-progress first), else on the oldest.
-function heroList(){ const t=c=>{ const d=dateOf(c); return d?ymOf(d):Infinity; };
+function chronoHero(){ const t=c=>{ const d=dateOf(c); return d?ymOf(d):Infinity; };
   return comics.slice().sort((a,b)=>{ const x=t(a), y=t(b); return x!==y?(x===Infinity?1:y===Infinity?-1:x-y):(a.series||'').localeCompare(b.series||'')||byIssue(a,b); }); }
+function carouselOrder(){ return store.get('carouselOrder','chrono')==='shuffle'?'shuffle':'chrono'; }
+let _shufIds=null, _shufSig='';
+function repairShuffle(L){
+  if(L.length<2) return L;
+  for(let pass=0;pass<3;pass++){
+    let dirty=false;
+    for(let i=0;i<L.length;i++){
+      const j=(i+1)%L.length;
+      if(L[i].id!==L[j].id) continue;
+      dirty=true;
+      let sw=-1;
+      for(let k=2;k<L.length;k++){
+        const x=(i+k)%L.length, prev=(x-1+L.length)%L.length, next=(x+1)%L.length;
+        if(L[x].id!==L[i].id && L[prev].id!==L[j].id && L[next].id!==L[i].id){ sw=x; break; }
+      }
+      if(sw>=0){ const t=L[j]; L[j]=L[sw]; L[sw]=t; }
+    }
+    if(!dirty) break;
+  }
+  return L;
+}
+function reshuffleHero(base){
+  const L=base.slice();
+  for(let i=L.length-1;i>0;i--){ const j=Math.floor(Math.random()*(i+1)); const t=L[i]; L[i]=L[j]; L[j]=t; }
+  repairShuffle(L);
+  _shufIds=L.map(c=>c.id); _shufSig=base.map(c=>c.id).join('|');
+  return L; }
+function shuffledHero(base){
+  const sig=base.map(c=>c.id).join('|');
+  if(_shufIds&&_shufSig===sig){
+    const m=new Map(base.map(c=>[c.id,c]));
+    const out=_shufIds.map(id=>m.get(id)).filter(Boolean);
+    if(out.length===base.length) return out;
+  }
+  return reshuffleHero(base); }
+function heroList(){ const base=chronoHero(); return carouselOrder()==='shuffle'?shuffledHero(base):base; }
+function setCarouselOrder(v,opts){
+  const o=opts||{}, next=v==='shuffle'?'shuffle':'chrono', prev=carouselOrder();
+  store.set('carouselOrder',next);
+  if(next==='shuffle'&&(prev!=='shuffle'||o.reshuffle)){ _shufIds=null; _shufSig=''; }
+  if(!o.silent && ui.tab==='home') renderHome();
+  else syncShufBtn();
+  return next; }
+function shufBtnHTML(){ const on=carouselOrder()==='shuffle';
+  return `<button type="button" class="icbtn cf-shuf${on?' on':''}" id="cfShuffle" aria-pressed="${on?'true':'false'}" title="${on?'Shuffled':'Release order'}" aria-label="${on?'Shuffled covers. Tap for release order.':'Shuffle covers'}">${IC.shuf}</button>`; }
+function syncShufBtn(){ const b=$('#cfShuffle'); if(!b) return; const on=carouselOrder()==='shuffle';
+  b.classList.toggle('on',on); b.setAttribute('aria-pressed',on?'true':'false');
+  b.setAttribute('title',on?'Shuffled':'Release order');
+  b.setAttribute('aria-label',on?'Shuffled covers. Tap for release order.':'Shuffle covers'); }
 function heroStart(L){ const read=L.filter(c=>c.lastRead).sort((a,b)=>b.lastRead-a.lastRead), c=read.find(inProg)||read[0]; return c?L.indexOf(c):0; }
 const cfItemsHTML=L=>L.map((c,i)=>`<div class="cf-item" data-i="${i}" data-id="${c.id}" style="display:none"><img alt="${esc(c.title)}" decoding="async" draggable="false"><div class="dim"></div></div>`).join('');
 // series page carousel: strictly by issue number (ascending), then title
@@ -215,7 +265,7 @@ function renderHome(){
     else if(k.startsWith('q:')){ const q=queues.find(x=>'q:'+x.id===k); if(q) rows+=queueRowHTML(q); }
     else { const s=k.slice(2); if(groups.has(s)) rows+=rowHTML(s,groups.get(s).sort(byIssue),'series',s); } });
   // Home rows: Recently Added + one per series only (Unread/Finished live as Library filter chips)
-  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero"><div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
+  el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero">${shufBtnHTML()}<div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
   CF.mount($('#cf'),cf); const st=heroStart(cf); if(st){ CF.pos=st; CF.size(); }
 }
 
@@ -382,6 +432,8 @@ const makeCF=()=>({items:[],pos:0,el:null,cw:240,sp:180,raf:0,shown:-1,
 
 const CF=makeCF(), SCF=makeCF();
 addEventListener('resize',()=>{ clearTimeout(CF.rt); CF.rt=setTimeout(()=>{ CF.size(); SCF.size(); },80); });
+document.addEventListener('click',e=>{ const b=e.target.closest('#cfShuffle'); if(!b) return; e.preventDefault(); e.stopPropagation();
+  setCarouselOrder(carouselOrder()==='shuffle'?'chrono':'shuffle'); }, true);
 
 /* ---------- Library ---------- */
 const FILTERS=[['all','All'],['unread','Unread'],['progress','In Progress'],['finished','Finished']];
