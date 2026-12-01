@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+
+## cr-v86 — 2026-12-01
+
+- **Width-scroll memory stays under the 200 MB iPad budget, even with Sharpen or AI plus Inks.** v85 could go to 209 MB (Sharpen+Inks) and 250–269 MB (AI+Inks) in the v84 suite, which is enough for iPad to blank canvases again. CSS Inks previews, worker bake results, low-res thumbs and next-issue preloads now all count in the same budget. When memory is tight, the farthest pages that aren’t on screen are evicted first, lookahead stays a cheap plain (or CSS Inks) bitmap, Inks/Sharpen/AI stay on the page you’re looking at, and leftover bitmaps are released. A finished AI page is no longer rebaked into a second full-size Inks copy.
+
 ## cr-v85 — 2026-12-01
 
 - **No more black gaps while scrolling in Width, especially with Inks on.** In Fit width (continuous vertical scroll), the next page could sit as a black rectangle until Inks finished stripping the colour — because the reader waited for a full-quality bake on the main thread before showing anything, and only started that work when the page came on screen. Colour pages (Inks off) were already fine. Now the plain page goes on screen immediately, with a cheap grayscale Inks preview if Inks is on; the full bake runs ahead of the scroll in a worker and swaps in without a flash. Pages start loading as soon as you start scrolling, a few ahead in the direction you’re going (more on a fast flick), and if one still isn’t ready you see a low-res thumbnail of that page, not black. Memory stays within the v84 iPad budget: cheap plain pages ahead, Sharpen and Inks only on the page you’re looking at. White pages are still gone.

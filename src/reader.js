@@ -23,15 +23,30 @@ function livePx(){ let n=0; liveCanvases().forEach(c=>{ n+=c.width*c.height; });
 function canvasMem(){ const s=liveCanvases(); let px=0; s.forEach(c=>{ px+=c.width*c.height; }); return {bytes:px*4, px, n:s.size, budget:CANVAS_BUDGET*4, cache:cache.size}; }
 /* bring all page bitmaps under the budget: unused AI results, then pages that aren't on screen (oldest first), then
    intermediate layers of on-screen pages (the sharpen layer under a baked Inks layer), then (scroll mode) off-screen pages' bitmaps */
-let trimming=false;
-function memTrim(hard){ if(trimming) return; trimming=true; try{
+let trimming=false, trimAgain=false;
+function pageCur(){ return (typeof Fit!=='undefined'&&Fit.on)?Fit.cur:((R.comic&&R.comic.page)||0); }
+function entryDist(e){ return Math.abs((e&&e.page!=null?e.page:0)-pageCur()); }
+function dropAnchors(e){ if(!e||!e.inksPrev||e.inksPrevBusy) return; const cs=Object.values(e.inksPrev); e.inksPrev=null; e.inksPrevKey=null; cs.forEach(releaseCanvas); }
+function memTrim(hard){ if(trimming){ trimAgain=true; return; } trimming=true; try{
+  // Always drop detached leftovers first — they are invisible to livePx() if they left the cache, but WebKit still holds them.
+  cache.forEach(dropAnchors); reapBitmaps();
   const lim=hard?CANVAS_BUDGET*0.6:CANVAS_BUDGET; let px=livePx(); if(px<=lim) return;
   while(px>lim&&typeof Upscale!=='undefined'&&Upscale.trimMem&&Upscale.trimMem()) px=livePx();
-  for(const [k,e] of [...cache]){ if(px<=lim) break; if(pinned.has(k)) continue; cache.delete(k); cachePx-=e.px; freeEntry(e); px=livePx(); }
-  for(const e of cache.values()){ if(px<=lim) break; const under=(Inks.want()&&e.inks)||(typeof Upscale!=='undefined'&&Upscale.wantAI()&&e.ai&&e.aiDone&&e.ai.width);
-    if(under&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); px=livePx(); } }
+  // Evict the farthest non-visible pages first (not just the oldest cache insert).
+  const far=[...cache].filter(([k])=>!pinned.has(k)).sort((a,b)=>entryDist(b[1])-entryDist(a[1]));
+  for(const [k,e] of far){ if(px<=lim) break; cache.delete(k); cachePx-=e.px; freeEntry(e); px=livePx(); }
+  const nearP=new Set();
+  if(typeof Fit!=='undefined'&&Fit.on&&Fit._win&&Fit._win.near) Fit._win.near.forEach(d=>nearP.add((d.dataset.cid||'')+'|'+d.dataset.p));
+  for(const e of cache.values()){ if(px<=lim) break;
+    if(e.ai&&e.aiDone&&e.ai.width){ stripEnhanced(e); px=livePx(); if(px<=lim) break; }
+    if(nearP.size&&e.page!=null&&nearP.has((e.cid||'')+'|'+e.page)){
+      const under=(Inks.want()&&e.inks)||(e.ai&&e.aiDone&&e.ai.width);
+      if(under&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); px=livePx(); }
+      continue;
+    }
+    stripEnhanced(e); px=livePx(); }
   if(px>lim&&Fit.on) Fit.shed(lim);
-} finally{ trimming=false; } }   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
+} finally{ trimming=false; if(trimAgain){ trimAgain=false; if(!hard) memTrim(true); } } }   // v76: visible + neighbour spread keys stay in cache so a turn never evicts the next pages
 function cacheGet(k){ const e=cache.get(k); if(e){ cache.delete(k); cache.set(k,e); } return e; }
 // the entry must already be out of the cache: each layer is released unless it's still on screen or held elsewhere
 function freeEntry(e){ if(!e) return; const cs=entCanvases(e); e.inks=null; e.inksKey=null; e.inksPrev=null; e.inksPrevKey=null; e.sharp=null; e.sharpKey=null; e.ai=null; e.gone=true; cs.forEach(c=>releaseCanvas(c,!c.isConnected)); }
@@ -73,9 +88,9 @@ function noteAspect(i,a,book){ const aspects=book&&book.aspects||R.aspects, comi
   if(R.spread) return;   // spread geometry doesn't depend on individual page shapes
   if(R.half&&old&&(old>WIDE)!==(a>WIDE)&&i>0){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) relayout(true); },30); return; } if(old&&Math.abs(old-a)/a>0.03&&R.viewEl&&pagesOf(R.views[R.vi]).includes(i)){ clearTimeout(aspectT); aspectT=setTimeout(()=>{ if(!flip&&!drag&&Z.s<=1.01) renderView(); },30); } }
 function requestPage(i,w,h,prio,book){ book=book||currentBook(); const cid=book.comic&&book.comic.id, key=keyFor(i,w,h,cid), e=cacheGet(key); if(e) return Promise.resolve(e); const doc=book.doc, n=book.n!=null?book.n:R.n;
-  if(i===n) return enqueue(key,'page',i,prio,async()=>{ const c=await drawEndCard(w,h); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid}); });
+  if(i===n) return enqueue(key,'page',i,prio,async()=>{ const c=trackBitmap(await drawEndCard(w,h)); return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid}); });
   return enqueue(key,'page',i,prio,async()=>{ if(window.__crSlow) await new Promise(r=>setTimeout(r,window.__crSlow)); const page=await doc.getPage(i+1); const vp=page.getViewport({scale:1}); noteAspect(i,vp.width/vp.height,book);
-    const c=await renderToCanvas(page,w,h,DPR,BASE_MAX_PX); page.cleanup();
+    const c=trackBitmap(await renderToCanvas(page,w,h,DPR,BASE_MAX_PX)); page.cleanup();
     if(Fit.on&&!fitWants(i,cid,key)){ freeCanvas(c); throw {stale:true}; }
     return cachePut(key,{canvas:c,px:c.width*c.height,page:i,cid,native:{w:vp.width,h:vp.height}}); }); }
 function fitWants(i,cid,key){ if(!Fit.on||!Fit._win||!Fit._win.keep) return true;
@@ -142,8 +157,11 @@ function placeCanvas(cv,w,h,align){ const ar=cv.width/cv.height; let cw=w,ch=w/a
   cv.style.width=cw+'px'; cv.style.height=ch+'px'; cv.style.top=((h-ch)/2)+'px'; cv.style.left=(align==='r'?w-cw:align==='l'?0:(w-cw)/2)+'px'; }
 function bmpOf(ent){ return ent.canvas||ent; }
 function halfCopy(ent,half){ const src=bmpOf(ent), sw=src.width, sh=src.height, hw=Math.ceil(sw/2); if(!(sw*sh)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=hw; c.height=sh;
-  ctx2d(c,{alpha:false}).drawImage(src,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return c; }
-function copyOf(ent){ const src=bmpOf(ent); if(!(src.width*src.height)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; ctx2d(c,{alpha:false}).drawImage(src,0,0); return c; }
+  ctx2d(c,{alpha:false}).drawImage(src,half==='R'?sw-hw:0,0,hw,sh,0,0,hw,sh); return trackBitmap(c); }
+const bitmaps=new Set();
+function trackBitmap(c){ if(c) bitmaps.add(c); return c; }
+function reapBitmaps(){ for(const c of [...bitmaps]){ if(!c||!(c.width||c.height)){ bitmaps.delete(c); continue; } if(c.isConnected) continue; if(canvasOwned(c)) continue; freeCanvas(c); bitmaps.delete(c); } }
+function copyOf(ent){ const src=bmpOf(ent); if(!(src.width*src.height)) throw new Error('released bitmap'); const c=document.createElement('canvas'); c.width=src.width; c.height=src.height; ctx2d(c,{alpha:false}).drawImage(src,0,0); return trackBitmap(c); }
 // v76: if the cache bitmap is not already in the DOM, use it directly — a full copy of a 2-up retina page is expensive
 function adoptCanvas(ent){ const src=bmpOf(ent); if(!src||!(src.width*src.height)) throw new Error('released bitmap'); if(!src.isConnected) return src; return copyOf(ent); }
 // half: show one half of sheet i; the whole sheet is rendered at twice the width (shared by both halves) and that half is copied
@@ -196,13 +214,13 @@ function renderView(){
   zoomer.replaceChildren(view); R.viewEl=view; Z.s=1; Z.tx=0; Z.ty=0; applyZoom(false);
   updateChrome(); prefetch(); saveSoon(); panelsAfterRender();
 }
-function pinAround(){ pinned.clear();
+function pinAround(){ if(typeof Fit!=='undefined'&&Fit.on) return; pinned.clear();
   [-2,-1,0,1,2].forEach(d=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv);
     visualPages(v).forEach((p,j)=>{ if(p==null) return; pinned.add(keyFor(p,hv?g[j].w*2:g[j].w,g[j].h)); }); }); }
 function warmEnt(ent,cssW){ if(!ent||Inks._drag||isTurning()) return; try{ if(typeof Upscale!=='undefined'&&Upscale.active()) Upscale.ensureSharp(ent); if(typeof Upscale!=='undefined'&&Upscale.wantAI()) Upscale.enqueue(ent,{cssW,prio:2}); if(Inks.want()) Inks.ensure(ent,cssW,{prio:2}); }catch(e){} }
 function destReady(t){ if(t==null||t<0||t>=R.views.length) return true; const v=R.views[t], hv=halfOf(t), g=geom(v,hv);
   return visualPages(v).every((p,j)=>{ if(p==null) return true; const w=hv?g[j].w*2:g[j].w, h=g[j].h, e=cacheGet(keyFor(p,w,h)); if(!e||!e.canvas||!e.canvas.width) return false; if(Inks.want()&&!inksReady(e,w)) warmEnt(e,w); return true; }); }
-function prefetch(){ pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
+function prefetch(){ if(typeof Fit!=='undefined'&&Fit.on){ Fit.prefetch(); return; } pinAround(); const want=new Set(pagesOf(R.views[R.vi]));
   [1,-1,2,-2].forEach((d,k)=>{ const v=R.views[R.vi+d]; if(!v) return; const hv=halfOf(R.vi+d), g=geom(v,hv), vis=visualPages(v);
     vis.forEach((p,j)=>{ if(p==null) return; want.add(p); const w=hv?g[j].w*2:g[j].w, h=g[j].h; requestPage(p,w,h,1+k).then(ent=>warmEnt(ent,w)).catch(()=>{}); }); });   // adjacent halves share their sheet's render
   dropJobs(j=>(j.kind==='page'&&!want.has(j.page))||j.kind==='hi'); }
@@ -383,7 +401,7 @@ function inksKernel(sigma){ const r=Math.max(1,Math.ceil(sigma*3)), k=new Float3
 function inksBlur(src,dst,w,h,kern,horiz){ const {k,r}=kern;
   if(horiz){ for(let y=0;y<h;y++){ const row=y*w; for(let x=0;x<w;x++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let xx=x+i; if(xx<0)xx=0; else if(xx>=w)xx=w-1; acc+=src[row+xx]*k[j]; } dst[row+x]=acc; } } }
   else { for(let x=0;x<w;x++){ for(let y=0;y<h;y++){ let acc=0; for(let i=-r,j=0;i<=r;i++,j++){ let yy=y+i; if(yy<0)yy=0; else if(yy>=h)yy=h-1; acc+=src[yy*w+x]*k[j]; } dst[y*w+x]=acc; } } } }
-function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src.height, out=document.createElement('canvas'); out.width=w; out.height=h;
+function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src.height, out=trackBitmap(document.createElement('canvas')); out.width=w; out.height=h;
   if(!(w*h)) throw new Error('released bitmap'); const ctx=ctx2d(out,{alpha:false,willReadFrequently:true}); ctx.drawImage(src,0,0);
   const img=ctx.getImageData(0,0,w,h), d=img.data, n=w*h, g=new Float32Array(n), tmp=new Float32Array(n), blur=new Float32Array(n);
   for(let i=0,p=0;p<n;i+=4,p++) g[p]=(0.2126*d[i]+0.7152*d[i+1]+0.0722*d[i+2])*(1/255);
@@ -394,7 +412,8 @@ function bakeInksCanvas(src,cssW,amount,sigmaCss,tone){ const w=src.width, h=src
   ctx.putImageData(img,0,0); return out; }
 function inksBase(ent){ return (typeof Upscale!=='undefined'&&Upscale.baseCanvas(ent))||ent.canvas; }
 // v84: the sharpen layer under a baked Inks layer may have been shed for memory; bring it back before a rebake
-function inksSrcForBake(ent){ if(typeof Upscale!=='undefined'&&Upscale.active()&&!(ent.sharp&&ent.sharp.width)) try{ Upscale.ensureSharp(ent); }catch(e){} return inksBase(ent); }
+function inksSrcForBake(ent){ if(typeof Upscale!=='undefined'&&Upscale.active()&&!(ent.sharp&&ent.sharp.width)) try{ Upscale.ensureSharp(ent); }catch(e){}
+  return (ent.sharp&&ent.sharp.width)?ent.sharp:ent.canvas; }  // never bake Inks from the AI result — that doubled memory
 function inksKeyOf(ent,cssW,src){ const p=inksParams(), c=src||inksBase(ent); return p.amount+'|'+p.sigmaCss+'|'+p.toneKey+'|'+cssW+'|'+(c?c.width:0)+'x'+(c?c.height:0); }
 // v85: never bake on the main thread during a paint — that left the page black until the bake finished.
 // Return a cached bake if we have one, otherwise the plain page; Inks.ensure() finishes the bake in the worker.
@@ -457,7 +476,7 @@ function readCanvasData(src){
 }
 function afterFrame(){ return new Promise(r=>requestAnimationFrame(()=>r())); }
 function canvasFromBuf(buffer,width,height){
-  const out=document.createElement('canvas'); out.width=width; out.height=height;
+  const out=trackBitmap(document.createElement('canvas')); out.width=width; out.height=height;
   ctx2d(out,{alpha:false}).putImageData(new ImageData(new Uint8ClampedArray(buffer),width,height),0,0); return out;
 }
 function toneFn(tbl){ return x=>{ x=x<0?0:x>1?1:x; const last=tbl.length-1, i=x*last, lo=Math.min(last-1,Math.floor(i)), t=i-lo; return tbl[lo]*(1-t)+tbl[lo+1]*t; }; }
@@ -520,6 +539,7 @@ const Inks={
   inksKey(ent,cssW){ return inksKeyOf(ent,cssW); },
   ensure(ent,cssW,opts){
     if(!this.want()||!ent||!ent.canvas||ent.gone||!(ent.canvas.width*ent.canvas.height)) return;
+    if(ent.ai&&ent.ai.width) return;  // AI already replaced Inks on this page
     const o=opts||{}, prio=o.prio==null?1:o.prio;
     if(inksReady(ent,cssW)){ if(o.onReady) try{ o.onReady(ent); }catch(e){} return; }
     const hit=this._ensQ.find(j=>j.ent===ent);
@@ -592,7 +612,10 @@ const Inks={
     readerEl.style.removeProperty('--inks-live-c'); readerEl.style.removeProperty('--inks-live-b');
     this.pageEls().forEach(d=>{ d.classList.remove('inks-live'); const layer=d.querySelector('.inks-prev'); if(layer) layer.remove();
       d.querySelectorAll('canvas.inks-baked').forEach(c=>{ c.style.filter=''; c.style.opacity=''; }); }); },
-  prepareAnchors(){ if(!this.want()||!R.comic) return; this.pageEls().forEach(d=>this.prepareOne(d)); },
+  prepareAnchors(){ if(!this.want()||!R.comic) return;
+    if(typeof Fit!=='undefined'&&Fit.on&&Math.abs(Fit.vy)>0.2) return;  // mid-scroll: don't pile slider-preview bitmaps
+    const els=(typeof Fit!=='undefined'&&Fit.on&&Fit._win&&Fit._win.near)?[...Fit._win.near]:this.pageEls();
+    els.forEach(d=>this.prepareOne(d)); },
   prepareOne(d){ const ent=this.entryOf(d); if(!ent||!ent.canvas||ent.inksPrevBusy) return; const src=inksBase(ent), cssW=this.cssWOf(d)||src.width;
     if(ent.inksPrev&&ent.inksPrevKey===cssW+'|'+src.width+'x'+src.height) return;
     ent.inksPrevBusy=true;
@@ -652,12 +675,13 @@ const Inks={
     c.classList.add('inks-baked');
     placeCanvas(c,w||d.clientWidth,h||d.clientHeight,align);
     const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),img.pg-ph,.phn')].filter(x=>x!==c);
-    const fade=olds.some(x=>x.tagName==='CANVAS');
+    const heavy=typeof Fit!=='undefined'&&Fit.on&&(Math.abs(Fit.vy)>0.15||livePx()>CANVAS_BUDGET*0.7);
+    const fade=!heavy&&olds.some(x=>x.tagName==='CANVAS');
     d.classList.remove('loading'); delete d.dataset.ph;
     if(fade){ c.classList.add('up-in'); d.prepend(c); requestAnimationFrame(()=>requestAnimationFrame(()=>c.classList.add('on')));
-      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); c.classList.remove('up-in','on'); };
+      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); c.classList.remove('up-in','on'); reapBitmaps(); };
       c.addEventListener('transitionend',done,{once:true}); setTimeout(done,420); }
-    else { d.prepend(c); olds.forEach(o=>{ o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); }
+    else { d.prepend(c); olds.forEach(o=>{ o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); }); reapBitmaps(); }
     if(typeof PageTop!=='undefined') PageTop.soon();
   }
 };
@@ -744,7 +768,7 @@ const Fit={
     const view=document.createElement('div'); view.className='view strip';
     this.items().forEach(it=>{ view.appendChild(it.kind==='div'?this.mkDiv(it.book):this.mkPage(it)); });
     const oldView=R.viewEl; zoomer.replaceChildren(view); R.viewEl=view; releaseTree(oldView);
-    this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting) this.fill(en.target); else if(!this.inKeep(en.target)) this.vacate(en.target); }),{root:stage,rootMargin:'250% 0px',threshold:0});
+    this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting){ if(this.inKeep(en.target)) this.fill(en.target); } else if(!this.inKeep(en.target)) this.vacate(en.target); }),{root:stage,rootMargin:'20% 0px',threshold:0});
     view.querySelectorAll('.pg').forEach(d=>this.io.observe(d));
     this._onScroll=()=>this.onScroll(); stage.addEventListener('scroll',this._onScroll,{passive:true});
     this.lock=true; const el=this.el(this.cur,this.curH,R.comic&&R.comic.id); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); this.trimSoon(); this.extendSoon(); },
@@ -785,8 +809,8 @@ const Fit={
     const sp=this.span(); out.ahead=sp.ahead; out.behind=sp.behind;
     const back=this.dir>=0?sp.behind:sp.ahead, fwd=this.dir>=0?sp.ahead:sp.behind;
     out.lo=Math.max(0,a-back); out.hi=Math.min(els.length-1,b+fwd);
-    const inksOn=typeof Inks!=='undefined'&&Inks.want(), sharpOn=typeof Upscale!=='undefined'&&Upscale.active&&Upscale.active();
-    const maxKeep=(inksOn&&sharpOn)?3:(inksOn||sharpOn)?4:6;
+    const inksOn=typeof Inks!=='undefined'&&Inks.want(), sharpOn=typeof Upscale!=='undefined'&&Upscale.active&&Upscale.active(), aiOn=typeof Upscale!=='undefined'&&Upscale.wantAI&&Upscale.wantAI();
+    const maxKeep=(inksOn&&aiOn)?2:(inksOn&&sharpOn)?3:(inksOn||sharpOn||aiOn)?4:6;
     while(out.hi-out.lo+1>maxKeep){ if(this.dir>=0){ if(out.lo<a) out.lo++; else if(out.hi>b) out.hi--; else break; }
       else { if(out.hi>b) out.hi--; else if(out.lo<a) out.lo++; else break; } }
     for(let i=out.lo;i<=out.hi;i++) out.keep.add(els[i]);
@@ -795,21 +819,45 @@ const Fit={
     (out.vis.length?out.vis:[els[a]].filter(Boolean)).forEach(d=>{ const t=d.offsetTop, ov=Math.min(t+d.offsetHeight,y1)-Math.max(t,y0); if(ov>bestH){ bestH=ov; best=d; } });
     if(best) out.near.add(best);
     this._win=out; return out; },
-  inKeep(d){ const w=this._win; if(!w||!w.els.length||!w.els[0].isConnected){ this.window(); return !!(this._win&&this._win.keep&&this._win.keep.has(d)); } return w.keep.has(d); },
-  inNear(d){ const w=this._win&&this._win.els.length&&this._win.els[0].isConnected?this._win:this.window(); return !!(w&&w.near&&w.near.has(d)); },
+  inKeep(d){ const w=this.window(); return !!(w&&w.keep&&w.keep.has(d)); },
+  inNear(d){ const w=this.window(); return !!(w&&w.near&&w.near.has(d)); },
   keyOf(d){ const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h,this.bookOf(d.dataset.cid)); return keyFor(i,h?r.w*2:r.w,r.h,d.dataset.cid); },
   // fire as soon as the finger moves — don't wait for scroll-end
   prefetch(){ if(!this.on||!R.viewEl) return; const w=this.window();
+    w.vis.forEach(d=>{ if(!d.querySelector('canvas:not(.tile)')) this.fill(d,0); });
     w.keep.forEach(d=>{ const dist=w.els.indexOf(d)-(w.vis.length?w.els.indexOf(w.vis[0]):0); this.fill(d, Math.max(0,Math.abs(dist)));
       const i=+d.dataset.p, cid=d.dataset.cid, b=this.bookOf(cid); if(i<(b&&b.n!=null?b.n:R.n)) scheduleThumb(i,cid); });
     // thumbs a little further still, so a fast flick has something other than black
     for(let i=w.hi+1;i<=Math.min(w.els.length-1,w.hi+3);i++){ const el=w.els[i], p=+el.dataset.p, cid=el.dataset.cid, b=this.bookOf(cid); if(p<(b&&b.n!=null?b.n:R.n)) scheduleThumb(p,cid); }
     if(typeof Inks!=='undefined'&&Inks.want()&&Inks.retarget){ const keepP=new Set(), visP=new Set(); w.keep.forEach(d=>keepP.add(+d.dataset.p)); w.vis.forEach(d=>visP.add(+d.dataset.p)); Inks.retarget(keepP,visP); }
   },
+  // Neighbours in the keep window stay as one cheap bitmap (plain, or a CSS Inks approx). Full Inks/Sharpen/AI stay on the most-visible page only.
+  plainLookahead(w){ w=w||this._win; if(!w) return;
+    w.keep.forEach(d=>{
+      if((w.near&&w.near.has(d))||(w.vis&&w.vis.includes(d))) return;
+      const ent=(typeof Inks!=='undefined'&&Inks.entryOf)?Inks.entryOf(d):null;
+      if(!ent||!ent.canvas||!ent.canvas.width) return;
+      const cv=d.querySelector('canvas:not(.tile):not(.inks-a):not(.inks-b)');
+      const enhanced=cv&&(cv===ent.inks||cv===ent.sharp||cv===ent.ai||(cv.classList&&cv.classList.contains('inks-baked')));
+      if(enhanced){
+        const width=+d.dataset.w, height=+d.dataset.h, align=d.dataset.a||'c', half=d.dataset.half||null;
+        const src={canvas:ent.canvas};
+        let c; try{ c=half?halfCopy(src,half):(d.contains(ent.canvas)?ent.canvas:(ent.canvas.isConnected?copyOf(src):adoptCanvas(src))); }catch(e){ c=null; }
+        if(c){
+          if(typeof Inks!=='undefined'&&Inks.want()) c.classList.add('inks-approx');
+          placeCanvas(c,width||d.clientWidth,height||d.clientHeight,align);
+          const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn,img.pg-ph')].filter(x=>x!==c);
+          d.prepend(c); olds.forEach(o=>{ o.remove(); if(o.tagName==='CANVAS') releaseCanvas(o); });
+        }
+      }
+      stripEnhanced(ent);
+    });
+    reapBitmaps(); },
   trimSoon(){ if(!this._trimRaf) this._trimRaf=requestAnimationFrame(()=>{ this._trimRaf=0; this.trim(false); }); },
   trimIdle(){ clearTimeout(this._idleT); this._idleT=setTimeout(()=>{ this._idleT=0; this.vy=0; this.trim(true); },180); },
   trim(release){ if(!this.on||!R.viewEl) return; const w=this.window();
-    this.pins.forEach(k=>pinned.delete(k)); this.pins.clear();
+    // The pin set is the current keep window only — leftover page-turn pins must not protect far pages.
+    pinned.clear(); this.pins.clear();
     w.keep.forEach(d=>{ const k=this.keyOf(d); this.pins.add(k); pinned.add(k); });
     const keepP=new Set(), visP=new Set(), nearP=new Set();
     const pk=d=>(d.dataset.cid||'')+'|'+d.dataset.p;
@@ -819,26 +867,36 @@ const Fit={
     w.els.forEach(d=>{ if(!w.keep.has(d)&&(d.querySelector('canvas')||d.dataset.interim)) this.vacate(d); });
     const keepK=new Set(); w.keep.forEach(d=>keepK.add(this.keyOf(d)));
     dropJobs(j=>j.kind==='page'&&!keepK.has(j.key));
-    cache.forEach(e=>{ if(e.page!=null&&!nearP.has((e.cid||'')+'|'+e.page)&&!nearP.has('|' + e.page)) stripEnhanced(e); });
+    cache.forEach(dropAnchors);
+    cache.forEach(e=>{
+      if(e.ai&&e.aiDone&&e.ai.width){ stripEnhanced(e); return; }
+      if(e.page!=null&&!nearP.has((e.cid||'')+'|'+e.page)&&!nearP.has('|' + e.page)) stripEnhanced(e);
+      else if(e.inks&&e.inks.width&&e.sharp&&!e.sharp.isConnected){ const c=e.sharp; e.sharp=null; e.sharpKey=null; releaseCanvas(c); }
+    });
+    reapBitmaps();
+    this.plainLookahead(w);
     if(typeof Inks!=='undefined'&&Inks.retarget) Inks.retarget(keepP,visP);
     if(typeof Upscale!=='undefined'){ Upscale.retarget(keepP,visP);
       if(Upscale.wantAI()&&!Upscale.paused()) w.near.forEach(d=>{ const ent=Inks.entryOf(d); if(ent&&ent.canvas&&ent.canvas.width&&!ent.aiSkip&&!(ent.aiDone&&ent.ai&&ent.ai.width)&&!Upscale.isPending(ent)&&d.querySelector('canvas')&&!d.dataset.interim) Upscale.upgrade(d,ent,+d.dataset.w||d.clientWidth,+d.dataset.h||d.clientHeight,d.dataset.a||'c',d.dataset.half||null); }); }
     this.prefetch();
     memTrim(); },
   // memory is still over budget: release off-screen pages' bitmaps, farthest from the screen first
-  shed(lim){ if(!R.viewEl) return; const w=this._win&&this._win.els.length&&this._win.els[0].isConnected?this._win:this.window(); const vis=new Set(w.vis);
+  shed(lim){ if(!R.viewEl) return; const w=this.window(); const vis=new Set(w.vis);
     const mid=w.vis.length?w.els.indexOf(w.vis[0]):0;
-    const keepSet=w.keep instanceof Set?w.keep:new Set(w.keep||[]); const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&!keepSet.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
-    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p;
-      for(const [k,e] of [...cache]) if(e.page===p&&!pinned.has(k)){ cache.delete(k); cachePx-=e.px; freeEntry(e); }
+    cache.forEach(dropAnchors);
+    // Farthest non-visible first, including cheap lookahead, so a long flick cannot pile enhanced copies. Visible pages stay.
+    const order=w.els.map((d,i)=>({d,dist:Math.abs(i-mid)})).filter(x=>!vis.has(x.d)&&x.d.querySelector('canvas')).sort((a,b)=>b.dist-a.dist);
+    for(const {d} of order){ if(livePx()<=lim) return; const p=+d.dataset.p, cid=d.dataset.cid;
+      for(const [k,e] of [...cache]){ if(e.page===p&&(!cid||e.cid===cid||k.startsWith(cid+'|'))){ pinned.delete(k); this.pins.delete(k); cache.delete(k); cachePx-=e.px; freeEntry(e); } }
       const keep=this.inKeep; this.inKeep=()=>false; try{ this.vacate(d); } finally{ this.inKeep=keep; } }
-    cache.forEach(e=>{ if(livePx()>lim&&!e.gone) stripEnhanced(e,true); }); },
+    if(livePx()>lim) cache.forEach(e=>{ if(livePx()<=lim) return; stripEnhanced(e); });
+    while(livePx()>lim&&typeof Upscale!=='undefined'&&Upscale.trimMem&&Upscale.trimMem()); },
   onScroll(){ if(this.lock||!this.on||!R.viewEl) return;
     hideUI();
     const now=performance.now(), yTop=stage.scrollTop;
     if(this._t0){ const dt=Math.max(8,now-this._t0), dy=yTop-this._y0; this.vy=this.vy*0.4+(dy/dt)*0.6; if(Math.abs(dy)>2) this.dir=dy>=0?1:-1; }
     this._t0=now; this._y0=yTop;
-    this.prefetch(); this.trimSoon(); this.trimIdle(); this.extendSoon(); if(typeof PageTop!=='undefined') PageTop.soon();   // v85: start loading the next pages on the first scroll tick
+    this.prefetch(); this.trimSoon(); this.trimIdle(); this.extendSoon(); reapBitmaps(); if(typeof PageTop!=='undefined') PageTop.soon();   // v85: start loading the next pages on the first scroll tick
     const y=yTop+Math.min(56,stage.clientHeight*.1);
     let cur=null; R.viewEl.querySelectorAll('.pg').forEach(d=>{ if(d.offsetTop<=y) cur=d; });
     if(!cur) return; const p=+cur.dataset.p, h=cur.dataset.half||null, cid=cur.dataset.cid;

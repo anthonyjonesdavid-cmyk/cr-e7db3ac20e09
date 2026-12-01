@@ -4,7 +4,7 @@ const Upscale=(()=>{
   const FAIL_KEYS=['upscaleUnavailable','upscaleFail','upscaleError'];
   const MODES=['off','sharpen','ai'];
   const IDB_NAME='cr-upscale', IDB_VER=1, IDB_CAP=80*1024*1024;
-  const MEM_MAX=8, MEM_PX=IS_IOS?16e6:24e6;
+  const MEM_MAX=8, MEM_PX=IS_IOS?8e6:24e6;  // one display-sized AI result on iPad; Inks/plain live in the shared budget
   const OUT_MAX=IS_IOS?8e6:12e6;
   const AI_BUDGET_MS=12000;
   const OVERLAP=8;
@@ -176,7 +176,7 @@ const Upscale=(()=>{
 
   function sharpenCPU(src){
     const w=src.width, h=src.height;
-    const out=document.createElement('canvas'); out.width=w; out.height=h;
+    const out=trackBitmap(document.createElement('canvas')); out.width=w; out.height=h;
     const sctx=src.getContext('2d',{willReadFrequently:true});
     const img=sctx.getImageData(0,0,w,h), d=img.data;
     const dst=ctx2d(out,{alpha:false}).createImageData(w,h), o=dst.data;
@@ -217,7 +217,7 @@ const Upscale=(()=>{
     g.enableVertexAttribArray(aPos); g.vertexAttribPointer(aPos,2,g.FLOAT,false,0,0);
     g.drawArrays(g.TRIANGLE_STRIP,0,4);
     g.deleteTexture(tex);
-    const out=document.createElement('canvas'); out.width=w; out.height=h;
+    const out=trackBitmap(document.createElement('canvas')); out.width=w; out.height=h;
     ctx2d(out,{alpha:false}).drawImage(glC,0,0);
     glC.width=1; glC.height=1;   // v84: don't keep a page-sized GL buffer alive between pages
     return out;
@@ -327,7 +327,10 @@ const Upscale=(()=>{
     while((mem.size>MEM_MAX||memPx>MEM_PX)&&mem.size>1) trimMem();
   }
   // v84: drop the oldest AI result (released only if no page shows it and no cache entry holds it)
-  function trimMem(){ if(!mem.size) return false; const first=mem.keys().next().value; const old=mem.get(first); mem.delete(first); memPx-=old.px; releaseCanvas(old.canvas); return true; }
+  function trimMem(){ if(!mem.size) return false;
+    let key=null; for(const [k,v] of mem){ if(!v.canvas||!v.canvas.isConnected){ key=k; break; } }
+    if(key==null){ if(mem.size<=1) return false; key=mem.keys().next().value; }
+    const old=mem.get(key); mem.delete(key); memPx-=old.px; releaseCanvas(old.canvas); return true; }
   function memCanvases(){ return [...mem.values()].map(m=>m.canvas).filter(Boolean); }
   function memGet(k){ const e=mem.get(k); if(!e||!e.canvas||e.canvas.width<2) return null; mem.delete(k); mem.set(k,e); return e.canvas; }
   function holdsCanvas(c){ if(!c) return false; for(const m of mem.values()) if(m.canvas===c) return true; return false; }
@@ -425,7 +428,7 @@ const Upscale=(()=>{
   }
 
   function seedWorkCanvas(src, tgt){
-    const c=document.createElement('canvas'); c.width=tgt.w; c.height=tgt.h;
+    const c=trackBitmap(document.createElement('canvas')); c.width=tgt.w; c.height=tgt.h;
     const x=ctx2d(c,{alpha:false});
     x.imageSmoothingEnabled=true; if('imageSmoothingQuality' in x) x.imageSmoothingQuality='high';
     x.drawImage(src,0,0,c.width,c.height);
@@ -444,6 +447,7 @@ const Upscale=(()=>{
   function dropInksForAI(ent){
     const cs=[]; if(ent.inks){ cs.push(ent.inks); ent.inks=null; ent.inksKey=null; }
     if(ent.inksPrev&&!ent.inksPrevBusy){ cs.push(...Object.values(ent.inksPrev)); ent.inksPrev=null; ent.inksPrevKey=null; }
+    if(ent.sharp&&!ent.sharp.isConnected){ cs.push(ent.sharp); ent.sharp=null; ent.sharpKey=null; }
     cs.forEach(releaseCanvas);
   }
 
@@ -684,27 +688,30 @@ const Upscale=(()=>{
   function paint(d,ent,w,h,align,half,fade){
     const cssW=half?w*2:w;
     // v85: never stall the first paint on a Sharpen or Inks bake — show the plain page (with a cheap Inks preview) and upgrade when ready.
-    const ready=typeof Inks!=='undefined'&&Inks.want()&&typeof inksReady==='function'&&inksReady(ent,cssW);
+    const hasAI=mode==='ai'&&ent.ai&&ent.ai.width;
+    const ready=!hasAI&&typeof Inks!=='undefined'&&Inks.want()&&typeof inksReady==='function'&&inksReady(ent,cssW);
     const near=!Fit.on||(Fit.inNear&&Fit.inNear(d));
-    if(near&&active() && !(mode==='ai'&&ent.ai) && (ready||(ent.sharp&&ent.sharp.width))) ensureSharp(ent);
-    const src=ready?{canvas:ent.inks}:{canvas:baseCanvas(ent)};
+    if(near&&active() && !hasAI && (ready||(ent.sharp&&ent.sharp.width))) ensureSharp(ent);
+    const src=hasAI?{canvas:ent.ai}:ready?{canvas:ent.inks}:{canvas:baseCanvas(ent)};
     // v84: the new bitmap is complete before it goes on screen; the old one stays until then and is released once it's off.
     // A bitmap that isn't on screen yet is shown as is (no copy), so AI tiles that land later show up live.
     const c=half?halfCopy(src,half):(src.canvas&&d.contains(src.canvas)?src.canvas:((src.canvas&&src.canvas.isConnected)?copyOf(src):adoptCanvas(src)));
-    if(ready) c.classList.add('inks-baked'); else if(Inks.want()) c.classList.add('inks-approx');
+    if(hasAI||ready) c.classList.add('inks-baked'); else if(Inks.want()) c.classList.add('inks-approx');
     placeCanvas(c,w,h,align);
-    if(fade){
+    const heavy=Fit.on&&(Math.abs(Fit.vy)>0.15||(typeof livePx==='function'&&livePx()>CANVAS_BUDGET*0.7));
+    if(fade&&!heavy){
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b)')].filter(x=>x!==c);
       c.classList.add('up-in'); d.prepend(c);
       requestAnimationFrame(()=>requestAnimationFrame(()=>c.classList.add('on')));
-      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); releaseCanvas(o); }); c.classList.remove('up-in','on'); };
+      const done=()=>{ if(done._o) return; done._o=1; olds.forEach(o=>{ if(o.parentNode===d) o.remove(); releaseCanvas(o); }); c.classList.remove('up-in','on'); if(typeof reapBitmaps==='function') reapBitmaps(); };
       c.addEventListener('transitionend',done,{once:true});
       setTimeout(done,420);
     }else{
       const olds=[...d.querySelectorAll('canvas:not(.tile):not(.inks-a):not(.inks-b),.phn')].filter(x=>x!==c);
       d.prepend(c); olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); });
+      if(typeof reapBitmaps==='function') reapBitmaps();
     }
-    if(Inks.want()&&!isTurning()){
+    if(!hasAI&&Inks.want()&&!isTurning()){
       requestAnimationFrame(()=>Inks.prepareAnchors());
       if(!ready && (!Fit.on || Fit.inNear(d))) Inks.ensure(ent,cssW,{el:d,prio:0,onReady:()=>{ if(d.isConnected&&String(d.dataset.p)===String(ent.page!=null?ent.page:d.dataset.p)) Inks.swapPage(d,ent,cssW); }});
     }
