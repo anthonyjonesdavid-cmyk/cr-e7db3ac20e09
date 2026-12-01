@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v88 — 2026-12-01
+
+- **Foil shine on the opening grid.** On each launch, three or four covers in the intro grid get a brief holographic foil shimmer — a diagonal iridescent streak that sweeps across the cover once (about 600–900 ms, slightly staggered). It finishes before or as the outward fly-off starts. The effect is a CSS overlay only (no canvas, no layout change). It is skipped when Reduce Motion is on. The v81 flicker fix, the v87 no-reload-mid-intro fix, and the v83 fly-off timing are unchanged, and Home’s layout is unchanged.
+- New suite `test/e2e_v88.py`.
+
 ## cr-v87 — 2026-12-01
 
 - **Page sharpness is gone.** The Off / Sharpen / AI upscale modes, the ••• menu control, Settings → Page sharpness, the progress ring, the “Already sharp” label, the upscale worker, and the vendored onnxruntime-web + Real-ESRGAN model are removed, not hidden. The `upscale-assets-v1` cache is deleted when the new service worker activates, and a leftover `cr.upscale` setting is cleared and ignored. Inks (the slider, worker bake-ahead, and preview) is unchanged.

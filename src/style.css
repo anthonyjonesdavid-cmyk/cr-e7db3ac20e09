@@ -697,9 +697,18 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #splash .sprow{display:flex;width:max-content;animation:spdrift 80s linear infinite}
 #splash:not(.has) .sprow{animation-play-state:paused}
 #splash.has .sprow{will-change:transform}
-#splash .sprow img,#splash .sprow i{display:block;flex:none;border-radius:4px;object-fit:cover}
+#splash .sprow img,#splash .sprow i,#splash .spcell{display:block;flex:none;border-radius:4px;object-fit:cover}
 #splash .sprow img{opacity:.78}
 #splash .sprow i{background:#1c1c1e}
+#splash .spcell{position:relative;overflow:hidden;line-height:0;flex:none}
+#splash .spcell img{width:100%;height:100%;margin:0;display:block;border-radius:inherit;object-fit:cover}
+#splash.fly .spcell{overflow:visible}
+#splash .spfoil{position:absolute;top:-40%;left:-80%;width:50%;height:180%;pointer-events:none;border-radius:0;
+  background:linear-gradient(90deg,transparent 0%,transparent 28%,rgba(160,230,255,.0) 34%,rgba(170,230,255,.38) 42%,rgba(255,255,255,.58) 50%,rgba(255,205,150,.36) 58%,rgba(210,170,255,.32) 66%,transparent 74%,transparent 100%);
+  mix-blend-mode:screen;opacity:0;transform:translate3d(0,0,0) rotate(28deg);will-change:auto}
+#splash .spcell.foil .spfoil{animation:spfoil var(--foil-dur,750ms) cubic-bezier(.22,.7,.28,1) var(--foil-delay,0ms) both}
+@keyframes spfoil{0%{transform:translate3d(-30%,0,0) rotate(28deg);opacity:0}14%{opacity:.85}100%{transform:translate3d(280%,0,0) rotate(28deg);opacity:0}}
+@media (prefers-reduced-motion:reduce){#splash .spcell.foil .spfoil{animation:none;opacity:0}}
 #splash .spvig{position:absolute;inset:0;background:radial-gradient(ellipse at 50% 45%,rgba(0,0,0,0) 30%,rgba(0,0,0,.75) 100%);pointer-events:none}
 html.splash-on #shelf{content-visibility:hidden;pointer-events:none}
 html.splash-on.splash-measure #shelf{content-visibility:visible;opacity:0;pointer-events:none}

@@ -15,6 +15,7 @@ An offline comic reader for PDF comics. You import PDFs with the iPad file picke
 - Tap the edges to turn pages. Tap the center to show or hide the slim, solid toolbars (title, back to shelf, a page scrubber with a thumbnail preview, a page grid, and "page x of y").
 - Guided panel view: double-tap a panel to zoom to it, then swipe panel by panel in reading order, across page turns. Panels are found on the device with a recursive XY-cut over the gutters, and pages without gutters are split into thirds. Double-tap again or tap Full Page to leave. It can be turned off in Settings.
 - Sharp zoom: when a zoom settles, the visible region is redrawn from the PDF at devicePixelRatio × zoom.
+- Opening grid: three or four covers get a brief holographic foil shimmer (a diagonal iridescent streak) before they fly off. It is skipped when Reduce Motion is on.
 - Spinner rack for any Timeline month (realistic wire rack, always full, momentum spin, pull-out to read)
 - Online release-date lookup (Fandom comics wikis, manual button)
 - Timeline by release date (metadata / file name / built-in series table / manual)
