@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v96 — 2026-12-02
+
+- **Width mode: swipe from the left edge to go Home.** A left-edge swipe (starting within about 24px of the left side, then a mostly horizontal drag to the right past a threshold, or a quick flick) exits the reader back to the Home screen — the same place the **Shelf** button takes you, with an interactive iOS-style slide that follows your finger. Releasing early cancels and the page snaps back. Vertical scrolling, a horizontal drag that starts mid-screen, pinch zoom, and iPad system gestures are left alone. Your place in the issue is saved on the way out.
+- New suite `test/e2e_v96.py`.
+
+
 ## cr-v95 — 2026-12-02
 
 - **Width mode skips a blank first page.** If an issue starts with a mostly black or mostly white page (the same check page-turn has used since v19 — including a black sheet whose only art is a small “TM & ©” copyright label), vertical scroll no longer shows it. The issue opens on the first real page (the cover). The same skip applies when you continue into the next issue from the end-of-issue **Continue to #N** card. Interior blank pages were already skipped; a saved position inside the issue and the page counter stay consistent with the visible pages. Page-turn mode is unchanged (it still does not skip page 0).

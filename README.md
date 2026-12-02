@@ -67,5 +67,6 @@ python3 test/e2e_v92.py webkit               # v92: no Home/+ on the Home column
 python3 test/e2e_v93.py webkit               # v93: Home tools inside a pinned book spine; shuffle is green on / white off with no circle; all layouts
 python3 test/e2e_v94.py webkit               # v94: no RTL toggle; always LTR; Width starts on the selected issue only, with an end-of-issue Continue / Library choice
 python3 test/e2e_v95.py webkit               # v95: Width skips a blank leading page (black TM & © sheet) and starts on the cover; real first pages are kept
+python3 test/e2e_v96.py webkit               # v96: Width left-edge swipe returns Home; mid-screen drag and vertical scroll do not exit
 ```
 See CHANGELOG.md for the history.

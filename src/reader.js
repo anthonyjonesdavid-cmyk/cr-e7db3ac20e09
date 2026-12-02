@@ -346,7 +346,7 @@ async function openReader(id,opts={}){ const {push=true}=opts;
   clearTimeout(R.uiT); R.uiT=setTimeout(()=>{ if(R.comic===c&&!scrubbing) readerEl.classList.remove('ui'); },1800);   // chrome slides away so the art fills the screen
 }
 
-function closeReader(){ Bag.finish(true); if(typeof PAGE_RET==='function'){ const f=PAGE_RET; PAGE_RET=null; setTimeout(f,0); } saveNow(); cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } Fit.teardown(); Fit.on=false; Fit.sync(); R.gen++; dropJobs(()=>true); const d=R.doc; R.doc=null; R.comic=null; Wake.sync(); if(typeof Rain!=='undefined') Rain.sync(false); R.views=[]; if(d) d.destroy().catch(()=>{});
+function closeReader(){ if(typeof EdgeSwipe!=='undefined') EdgeSwipe.reset(); Bag.finish(true); if(typeof PAGE_RET==='function'){ const f=PAGE_RET; PAGE_RET=null; setTimeout(f,0); } saveNow(); cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } Fit.teardown(); Fit.on=false; Fit.sync(); R.gen++; dropJobs(()=>true); const d=R.doc; R.doc=null; R.comic=null; Wake.sync(); if(typeof Rain!=='undefined') Rain.sync(false); R.views=[]; if(d) d.destroy().catch(()=>{});
   freeHi(); const oldView=document.createElement('div'); oldView.append(...zoomer.childNodes); cacheClear(); releaseTree(oldView); R.thumbs.forEach(u=>URL.revokeObjectURL(u)); R.thumbs.clear(); zoomer.replaceChildren(); R.viewEl=null; $('#pages').classList.add('hidden');
   readerEl.classList.add('hidden'); if(typeof PageTop!=='undefined') PageTop.reset(); $('#shelf').classList.remove('hidden'); renderShelf(); kickBlack(3000); }
 $('#rBack').onclick=()=>{ if(history.state&&history.state.r) history.back(); else { try{history.replaceState(null,'',location.pathname+location.search)}catch(e){} closeReader(); } };
@@ -1356,6 +1356,41 @@ function jumpToView(k){ if(Fit.on){ const v=R.views[k], ps=pagesOf(v||[]); Fit.g
 
 /* ================= Gestures ================= */
 // A tiny quick flick (~20px) turns; slow drags commit past 13% of the page width; axis lock keeps vertical pans from turning.
+/* v96: left-edge swipe back in Width mode (same idea as v54 edgeBack on creator pages).
+   Start within 24px of the left edge, mostly horizontal rightward drag. Follows the finger
+   like iOS back; commit past a threshold or a rightward flick, otherwise snap back.
+   Vertical scroll, mid-screen drags, and pinch are left alone; we don't preventDefault until
+   the gesture has committed to a back swipe, so iPad system edge gestures can still win. */
+const EDGE_BACK=24;
+const EdgeSwipe={
+  on:false, to:0, prevTab:null,
+  reset(){ clearTimeout(this.to); this.to=0; this.on=false; this.prevTab=null;
+    if(!readerEl) return;
+    readerEl.classList.remove('edge-back');
+    readerEl.style.transition=''; readerEl.style.transform=''; readerEl.style.boxShadow=''; readerEl.style.willChange='';
+    if(R.comic) $('#shelf').classList.add('hidden'); },
+  begin(){ if(this.on) return; this.on=true;
+    this.prevTab=(typeof ui!=='undefined'&&ui.tab)||null;
+    const sh=$('#shelf'); if(sh) sh.classList.remove('hidden');
+    if(typeof setTab==='function') setTab('home');
+    readerEl.classList.add('edge-back');
+    readerEl.style.transition='none'; readerEl.style.willChange='transform';
+    this.follow(0); },
+  follow(dx){ const w=readerEl.clientWidth||innerWidth, x=Math.max(0,Math.min(w,dx));
+    readerEl.style.transform=`translate3d(${x}px,0,0)`; },
+  finish(go){ if(!this.on) return;
+    const w=readerEl.clientWidth||innerWidth;
+    readerEl.style.transition='transform .22s cubic-bezier(.2,.8,.2,1)';
+    readerEl.style.transform=go?`translate3d(${w}px,0,0)`:'translate3d(0,0,0)';
+    clearTimeout(this.to);
+    this.to=setTimeout(()=>{ const commit=go, prev=this.prevTab;
+      if(!commit&&prev&&typeof setTab==='function') setTab(prev);
+      this.reset();
+      if(commit){ const b=$('#rBack'); if(b) b.click(); else closeReader();
+        if(typeof setTab==='function') setTab('home'); } }, go?220:200); },
+  cancel(){ this.finish(false); }
+};
+
 const G={ SLOP:6, AXIS:1.2, VEL_WIN:100, FLICK_VEL:.2, FLICK_MIN:10, BACK_VEL:-.2, COMMIT:.13, QUICK_MS:220, QUICK_MIN:12, TAP_MS:350, TAP_SLOP:10, DTAP_MS:270 };
 let suppressUntilAllUp=false; const ptrs=new Map();
 const tstamp=e=>(e&&e.timeStamp)||performance.now();
@@ -1366,7 +1401,9 @@ function pageSpan(){ const v=R.views[R.vi], g=geom(v,halfOf(R.vi)); return v.len
 function stagePt(e){ const b=stage.getBoundingClientRect(); return {x:e.clientX-b.left,y:e.clientY-b.top}; }
 stage.addEventListener('pointerdown',e=>{
   if(!R.doc||(e.pointerType==='mouse'&&e.button!==0)) return;
-  if(Fit.on){ if(e.target&&e.target.closest&&e.target.closest('.fit-end [data-act],.fit-end button')) return; drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t0:tstamp(e),mode:null,s:[],fit:true}; return; }
+  if(Fit.on){ if(drag&&drag.fit&&e.pointerId!==drag.id){ if(drag.mode==='back') EdgeSwipe.cancel(); drag=null; return; }
+    if(e.target&&e.target.closest&&e.target.closest('.fit-end [data-act],.fit-end button')) return;
+    drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t0:tstamp(e),mode:null,s:[[tstamp(e),e.clientX]],fit:true,edge:e.clientX<=EDGE_BACK}; return; }
   ptrs.set(e.pointerId,stagePt(e)); try{ stage.setPointerCapture(e.pointerId); }catch(_){}
   if(ptrs.size===2){ if(drag&&drag.mode==='flip'&&flip&&!animating) animateP(flip.p,0,160,easeOut,()=>finishFlip(false)); drag=null; if(P.on){ if(P.busy) return; dropPanels(); } startPinch(); return; }
   if(ptrs.size>2||suppressUntilAllUp) return;
@@ -1374,7 +1411,13 @@ stage.addEventListener('pointerdown',e=>{
   drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t0:tstamp(e),mode:null,s:[[tstamp(e),e.clientX]],zoomed:Z.s>1.01,panel:P.on,tx0:Z.tx,ty0:Z.ty};
 });
 stage.addEventListener('pointermove',e=>{
-  if(Fit.on){ const d=drag; if(!d||!d.fit||e.pointerId!==d.id) return; const dx=e.clientX-d.x0, dy=e.clientY-d.y0; if(!d.mode&&Math.hypot(dx,dy)>=G.SLOP) d.mode='fscroll'; return; }
+  if(Fit.on){ const d=drag; if(!d||!d.fit||e.pointerId!==d.id) return;
+    const dx=e.clientX-d.x0, dy=e.clientY-d.y0; pushS(d,e);
+    if(!d.mode&&Math.hypot(dx,dy)>=G.SLOP){
+      if(d.edge&&dx>0&&dx>Math.abs(dy)*G.AXIS){ d.mode='back'; EdgeSwipe.begin(); }
+      else { d.mode='fscroll'; d.edge=false; } }
+    if(d.mode==='back'){ if(e.cancelable) e.preventDefault(); EdgeSwipe.follow(dx); }
+    return; }
   if(!ptrs.has(e.pointerId)) return; ptrs.set(e.pointerId,stagePt(e));
   if(pinch){ movePinch(); return; }
   const d=drag; if(!d||e.pointerId!==d.id) return;
@@ -1388,9 +1431,12 @@ stage.addEventListener('pointermove',e=>{
     if(Math.abs(dx)>Math.abs(dy)*G.AXIS){ d.dir=dx<0?-1:1; d.mode=startFlip(d.dir)?'flip':'rubber'; } else { d.mode='vert'; return; } }
   if(d.mode==='flip'&&flip) flip.setP(flip.track(d.dir<0?-dx:dx));
   else if(d.mode==='rubber'&&R.viewEl) R.viewEl.style.transform=`translateX(${dx*.12}px)`;
-});
+},{passive:false});
 function pointerEnd(e,cancelled){
   if(drag&&drag.fit){ const d=drag; if(e.pointerId!==d.id) return; drag=null;   // v64: fit-width pointers never enter ptrs (pointerdown returns early), so fit taps are handled here — before v64 they never reached onTap at all
+    if(d.mode==='back'){ if(!cancelled) pushS(d,e); const dx=e.clientX-d.x0, w=readerEl.clientWidth||innerWidth, v=vel(d,tstamp(e));
+      const thresh=Math.min(96,Math.max(80,w*.22));
+      EdgeSwipe.finish(!cancelled&&dx>0&&(dx>=thresh||(dx>=40&&v>=0.35))); return; }
     if(e.target&&e.target.closest&&e.target.closest('.fit-end [data-act],.fit-end button')) return;
     const dx=e.clientX-d.x0, dy=e.clientY-d.y0, dt=tstamp(e)-d.t0; if(!cancelled&&!d.mode&&Math.hypot(dx,dy)<G.TAP_SLOP&&dt<G.TAP_MS) onTap(stagePt(e)); return; }
   if(!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId);

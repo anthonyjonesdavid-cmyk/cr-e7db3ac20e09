@@ -166,6 +166,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 
 /* ---------- Reader ---------- */
 #reader{--page-top:#000;background:var(--read);z-index:10}
+#reader.edge-back{box-shadow:-16px 0 32px rgba(0,0,0,.5);border-top-left-radius:12px;border-bottom-left-radius:12px;overflow:hidden}
 #stage{position:absolute;inset:0;overflow:hidden;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;background:var(--read)}
 #zoomer{position:absolute;inset:0;transform-origin:0 0}
 #zoomer.anim{transition:transform .26s cubic-bezier(.2,.8,.2,1)}
