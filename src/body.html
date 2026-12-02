@@ -273,7 +273,7 @@ if('serviceWorker' in navigator && location.protocol!=='file:'){
   // v87: never reload on controllerchange — that restarted the opening grid a second or two in.
   // A waiting worker is asked to take over after the grid, or on the next launch.
   addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=90',{updateViaCache:'none'}).then(async r=>{
+    navigator.serviceWorker.register('sw.js?v=91',{updateViaCache:'none'}).then(async r=>{
       try{ await r.update(); }catch(e){}
       const take=()=>{ if(r.waiting) r.waiting.postMessage('skipWaiting'); };
       const after=()=>{ if(window.__crSplashDone) window.__crSplashDone.then(take); else take(); };

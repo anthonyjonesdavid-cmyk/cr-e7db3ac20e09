@@ -94,6 +94,10 @@ INFO='''()=>{
     recent:!document.getElementById('recent').classList.contains('hidden')};
   const cfr=r(cf), sr=r(shuffle), pr=r(plus), gr=r(gear), shr=r(sh);
   const overCf=(a,b)=>!!(a&&b && a.b>b.t+4 && a.t<b.b-4 && a.r>b.l+4 && a.l<b.r-4);
+  // v91: the left-hand column may rise a little into the #cf box (the full-width reflection band).
+  // Still fail if a tool covers the centred carousel cover itself.
+  const midCover=document.querySelector('#cf .cf-item[data-slot="0"] img')||document.querySelector('#cf .cf-item img');
+  const midr=r(midCover);
   const heroPad=hero?getComputedStyle(hero).paddingTop:'';
   const sat=getComputedStyle(document.documentElement).getPropertyValue('--sat').trim();
   return {
@@ -105,7 +109,7 @@ INFO='''()=>{
     gear:gr, shuffle:sr, plus:pr,
     beforePlus:plus && plus.previousElementSibling===shuffle,
     sameSize:sr&&pr && Math.abs(sr.w-pr.w)<=4 && Math.abs(sr.h-pr.h)<=4,
-    overCf:overCf(sr,cfr), gearOverCf:overCf(gr,cfr),
+    overCf:overCf(sr,midr), gearOverCf:overCf(gr,midr),
     toolsOnShelf:onShelf && shr && sr && sr.t>=shr.t-8 && sr.b<=shr.b+8,
     heroPad, sat,
     vw:innerWidth, vh:innerHeight,
@@ -126,9 +130,9 @@ def check_home(pg, name, shot=None):
        not info['hasSeg'] and info['nTabs']==4 and all(b['text']=='' and b['hasSvg'] for b in info['btns']),
        info)
     labels=[b['label'] for b in info['btns']]
-    ok(f'{name}: four 40x40 icon tabs (Home, Library, Timeline, Recently Added)',
+    ok(f'{name}: four icon tabs (Home, Library, Timeline, Recently Added), 36–40px tappable targets',
        labels==['Home','Library','Timeline','Recently Added']
-       and all(abs(b['w']-40)<=2 and abs(b['h']-40)<=2 for b in info['btns']),
+       and all(36<=b['w']<=42 and 36<=b['h']<=42 for b in info['btns']),
        info['btns'])
     active=[b for b in info['btns'] if b['tab']=='home'][0]
     ok(f'{name}: Home tab is the highlighted active tab',

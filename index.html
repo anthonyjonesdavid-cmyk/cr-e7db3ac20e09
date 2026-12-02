@@ -678,21 +678,24 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #contRow .rc{width:calc(var(--rw)*.75)}
 #homeScroll .rows>#contRow{margin-top:14px}
 
-/* v90: Home tools sit on the volume shelf (not a full-width header bar). The carousel uses the freed height and the safe area. */
-#homeScroll .volshelf{--tools-l:calc(40px * 5 + 2px * 4);--tools-r:calc(40px * 2 + 2px)}
-#homeScroll .volshelf .topbar{position:absolute;left:0;right:0;bottom:10px;z-index:4;padding:0 var(--padr) 0 var(--padx);background:transparent!important;border:none;pointer-events:none}
+/* v90/v91: Home tools sit on the volume shelf (not a full-width header bar). The carousel uses the freed height and the safe area. */
+/* v91: all Home shelf icons are one vertical column at the left (gear, tabs, shuffle, +). Nothing on the right; spines use the width. */
+#homeScroll .volshelf{--tools-s:40px;--tools-gg:4px;--tools-l:var(--tools-s);--tools-r:0px}
+@media (max-width:600px){#homeScroll .volshelf{--tools-s:36px}}
+#homeScroll .volshelf .topbar{position:absolute;left:0;right:auto;bottom:10px;z-index:4;width:calc(var(--padx) + var(--tools-s));padding:0 0 0 var(--padx);background:transparent!important;border:none;pointer-events:none}
 #homeScroll .volshelf .topbar .tb-row,#homeScroll .volshelf .topbar button,#homeScroll .volshelf .topbar #tabs{pointer-events:auto}
-#homeScroll .volshelf .topbar .tb-row{height:40px}
-/* Gutters are margins (sticky in the viewport), not scroller padding — otherwise spines scroll under shuffle and +. */
+#homeScroll .volshelf .topbar .tb-row{height:auto;width:var(--tools-s);flex-direction:column;align-items:center;justify-content:flex-end;gap:var(--tools-gg)}
+#homeScroll .volshelf .topbar .tb-l,#homeScroll .volshelf .topbar .tabicons,#homeScroll .volshelf .topbar .tb-r{display:flex;flex-direction:column;align-items:center;width:var(--tools-s);gap:0}
+#homeScroll .volshelf .topbar .tb-l{gap:var(--tools-gg)}
+#homeScroll .volshelf .topbar .icbtn,#homeScroll .volshelf .topbar #tabs button{width:var(--tools-s);height:var(--tools-s);min-width:var(--tools-s);min-height:var(--tools-s);border-radius:50%;filter:drop-shadow(0 1px 2px rgba(0,0,0,.75))}
+#homeScroll .volshelf .topbar .icbtn svg,#homeScroll .volshelf .topbar #tabs svg{width:calc(var(--tools-s) * .55);height:calc(var(--tools-s) * .55)}
+#homeScroll .volshelf .topbar #importBtn svg,#homeScroll .volshelf .topbar #cfShuffle svg{width:calc(var(--tools-s) * .65);height:calc(var(--tools-s) * .65)}
 #homeScroll .volshelf.with-tools{border-bottom:14px solid #3b2618;box-shadow:inset 0 -1px 0 #5a3b26;
   border-image:repeating-linear-gradient(90deg,#3e2819 0 37px,#352214 37px 61px,#43301f 61px 83px) 14}
-#homeScroll .volshelf.with-tools .vs-s{margin-left:calc(var(--padx) + var(--tools-l) + 6px);margin-right:calc(var(--padr) + var(--tools-r) + 6px);
+#homeScroll .volshelf.with-tools .vs-s{margin-left:calc(var(--padx) + var(--tools-l) + 8px);margin-right:var(--padr);
   padding:12px 8px 14px;border-bottom:0;border-image:none;box-shadow:none;background:transparent;min-width:0}
 #homeScroll>.topbar{position:sticky;top:0;z-index:5;padding:var(--sat) var(--padr) 6px var(--padx);background:#000;border:none}
 #shelf>.topbar{padding:var(--sat) var(--padr) 0 var(--padx)}
-@media (max-width:600px){
-  #homeScroll .volshelf{--tools-l:calc(40px * 5 + 2px * 4);--tools-r:calc(40px * 2 + 2px)}
-}
 
 
 /* v54: Creators list, roles on creator covers */
@@ -1150,7 +1153,7 @@ if('serviceWorker' in navigator && location.protocol!=='file:'){
   // v87: never reload on controllerchange — that restarted the opening grid a second or two in.
   // A waiting worker is asked to take over after the grid, or on the next launch.
   addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=90',{updateViaCache:'none'}).then(async r=>{
+    navigator.serviceWorker.register('sw.js?v=91',{updateViaCache:'none'}).then(async r=>{
       try{ await r.update(); }catch(e){}
       const take=()=>{ if(r.waiting) r.waiting.postMessage('skipWaiting'); };
       const after=()=>{ if(window.__crSplashDone) window.__crSplashDone.then(take); else take(); };
