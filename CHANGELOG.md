@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v92 — 2026-12-01
+
+- **Home’s shelf column no longer has a Home button, and adding comics lives in Settings.** The Home column is now gear, Library, Timeline, Recently Added, and Shuffle, still stacked on the left with a little space between the tab group and Shuffle. The Home icon stays on Library, Timeline, Recently Added, and series pages so you can get back. The + import button is gone from the shelf and from those other screens’ top rows (Library’s Select is unchanged). Settings has a clear **Add Comics** button at the top that opens the same import menu as the old + (From Google Drive, Import Entire Drive Folder, From Files). If the library is empty, the empty state also has an Add Comics button that opens that same menu. The active-tab highlight, carousel size, v83 fly-off, foil shine, and the v81/v87 flicker fixes are unchanged.
+- New suite `test/e2e_v92.py`.
+
 ## cr-v91 — 2026-12-01
 
 - **Home shelf icons are a single column on the left.** Gear, the four tab icons (Home, Library, Timeline, Recently Added), shuffle, and + now stack vertically at the left end of the volume shelf, with a small gap between those groups. Nothing sits on the right, so the spines start beside the column and use the full remaining width (they still don’t slide under the buttons). On a short shelf the column can rise a little above the plank so every button stays at least 36px and tappable; the carousel size is unchanged. The compact horizontal icon row on Library, Timeline, Recently Added, and series pages is unchanged. The active-tab highlight, the v83 fly-off, foil shine, and the v81/v87 flicker fixes are unchanged.

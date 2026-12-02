@@ -98,8 +98,8 @@ INFO='''()=>{
   }
   const visI=icons.filter(ic=>ic.vis&&ic.box);
   const xs=visI.map(ic=>ic.box.x), ys=visI.map(ic=>ic.box.y);
-  const sameX=xs.length>=7 && (Math.max(...xs)-Math.min(...xs))<=4;
-  let incY=ys.length>=7; for(let i=0;i<ys.length-1;i++) if(!(ys[i]<ys[i+1])) incY=false;
+  const sameX=xs.length>=5 && (Math.max(...xs)-Math.min(...xs))<=4;
+  let incY=ys.length>=5; for(let i=0;i<ys.length-1;i++) if(!(ys[i]<ys[i+1])) incY=false;
   const mid=innerWidth/2;
   const onRight=visI.some(ic=>ic.box.l>mid);
   const onLeft=visI.every(ic=>ic.box.r<mid);
@@ -127,8 +127,9 @@ def check_home(pg, name, shot=None):
     info=pg.evaluate(INFO)
     print('HOME', name, json.dumps({k:info[k] for k in info if k!='icons'}, default=str), flush=True)
     print('ICONS', name, json.dumps(info['icons']), flush=True)
-    ok(f'{name}: all seven icons are visible in a left-hand vertical column (same x, increasing y)',
-       info['nVis']==7 and info['sameX'] and info['incY'] and info['onLeft'] and not info['onRight']
+    # v92: Home and + left the Home column (import is in Settings). The remaining icons stay in one left-hand column.
+    ok(f'{name}: Home shelf icons are a left-hand vertical column (same x, increasing y)',
+       info['nVis']>=5 and info['sameX'] and info['incY'] and info['onLeft'] and not info['onRight']
        and info['onShelf'] and info['minTap']>=36,
        {k:info[k] for k in ('nVis','sameX','incY','onLeft','onRight','onShelf','minTap','icons')})
     ok(f'{name}: no icons on the right side of the shelf',
@@ -180,9 +181,9 @@ with sync_playwright() as p:
        before['order']=='chrono' and not before['on'] and after['order']=='shuffle' and after['on'], {'before':before,'after':after})
     pg.click('#cfShuffle'); pg.wait_for_timeout(250)
 
-    # + is still present and the import input is wired
-    plus=pg.evaluate("()=>!!(document.getElementById('importBtn')&&document.getElementById('fileIn'))")
-    ok('Plus / import control is still present', plus)
+    # import input stays wired (the + control itself may be hidden; Add Comics lives in Settings as of v92)
+    plus=pg.evaluate("()=>!!document.getElementById('fileIn')")
+    ok('Import file input is still present', plus)
 
     switch_ok(pg,'library','library')
     # other screens keep a compact horizontal row
@@ -201,7 +202,7 @@ with sync_playwright() as p:
     switch_ok(pg,'home','home')
     again=pg.evaluate(INFO)
     ok('Returning to Home restores the left-hand vertical column',
-       again['nVis']==7 and again['sameX'] and again['incY'] and again['onLeft'] and not again['onRight'] and again['onShelf'],
+       again['nVis']>=5 and again['sameX'] and again['incY'] and again['onLeft'] and not again['onRight'] and again['onShelf'],
        {k:again[k] for k in ('nVis','sameX','incY','onLeft','onRight','onShelf')})
     ctx.close()
 

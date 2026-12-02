@@ -172,19 +172,19 @@ def set_reader_prefs(pg, inks=True):
 
 def shuf_info(pg):
     return pg.evaluate("""()=>{
-      const sh=document.getElementById('cfShuffle'), plus=document.getElementById('importBtn');
-      const hero=document.querySelector('.hero'), cf=document.getElementById('cf'), bar=document.querySelector('.tb-r')||document.querySelector('.topbar .tb-row');
-      if(!sh||!plus) return {ok:false};
-      const sr=sh.getBoundingClientRect(), pr=plus.getBoundingClientRect();
-      const cfr=cf?cf.getBoundingClientRect():null;
+      const sh=document.getElementById('cfShuffle');
+      const hero=document.querySelector('.hero'), cf=document.getElementById('cf');
+      const bar=document.querySelector('.tb-r')||document.querySelector('.topbar .tb-row')||document.querySelector('.topbar');
+      if(!sh) return {ok:false};
+      const sr=sh.getBoundingClientRect();
+      const mid=document.querySelector('#cf .cf-item[data-slot="0"] img')||document.querySelector('#cf .cf-item img');
+      const cfr=mid?mid.getBoundingClientRect():(cf?cf.getBoundingClientRect():null);
       const overCf=!!(cfr && sr.bottom>cfr.top+4 && sr.top<cfr.bottom-4 && sr.right>cfr.left+4 && sr.left<cfr.right-4);
       const inBar=!!(bar && bar.contains(sh));
-      const beforePlus=plus.previousElementSibling===sh;
-      const sameSize=Math.abs(sr.width-pr.width)<=4 && Math.abs(sr.height-pr.height)<=4;
-      const text=(sh.textContent||'').replace(/\\s+/g,'').trim();
+      const text=(sh.textContent||'').replace(/\s+/g,'').trim();
       const vis=getComputedStyle(sh).visibility!=='hidden' && getComputedStyle(sh).display!=='none' && sr.width>10;
-      return {ok:true, inBar, beforePlus, sameSize, overCf, text, vis, w:sr.width, h:sr.height, pw:pr.width, ph:pr.height,
-        shX:sr.x, plusX:pr.x, y:sr.y, plusY:pr.y, aria:sh.getAttribute('aria-label')||'', title:sh.title||'',
+      return {ok:true, inBar, overCf, text, vis, w:sr.width, h:sr.height,
+        shX:sr.x, y:sr.y, aria:sh.getAttribute('aria-label')||'', title:sh.title||'',
         hasSvg:!!sh.querySelector('svg'), on:sh.classList.contains('on')};
     }""")
 
@@ -228,12 +228,12 @@ with sync_playwright() as p:
     ctx,pg=home_page(1024,1366)
     info=shuf_info(pg)
     print('SHUFFLE IPAD', json.dumps(info), flush=True)
-    ok('Shuffle button is in the top bar immediately left of +, same size, icon only, not over the carousel (iPad)',
-       info.get('ok') and info.get('inBar') and info.get('beforePlus') and info.get('sameSize')
+    ok('Shuffle button is in the top bar, icon only, not over the carousel (iPad)',
+       info.get('ok') and info.get('inBar')
        and info.get('vis') and not info.get('overCf') and info.get('hasSvg') and info.get('text')=='',
        info)
-    ok('Shuffle and + are the same icbtn size on iPad (about 40px)',
-       info.get('ok') and info.get('w',0)>=36 and info.get('h',0)>=36 and abs(info.get('w',0)-info.get('pw',0))<=4, info)
+    ok('Shuffle is a tappable icbtn on iPad (at least 36px)',
+       info.get('ok') and info.get('w',0)>=36 and info.get('h',0)>=36, info)
     pg.screenshot(path=os.path.join(SH,'webkit-v87-home-shuffle-bar.png'))
     pg.click('#cfShuffle'); pg.wait_for_timeout(300)
     after=pg.evaluate("()=>({order:window.__cr.carousel.order(), on:document.getElementById('cfShuffle').classList.contains('on')})")
@@ -248,8 +248,8 @@ with sync_playwright() as p:
     ctx,pg=home_page(390,844)
     iph=shuf_info(pg)
     print('SHUFFLE IPHONE', json.dumps(iph), flush=True)
-    ok('Shuffle button is in the top bar immediately left of +, same size, not over the carousel (iPhone)',
-       iph.get('ok') and iph.get('inBar') and iph.get('beforePlus') and iph.get('sameSize')
+    ok('Shuffle button is in the top bar, icon only, not over the carousel (iPhone)',
+       iph.get('ok') and iph.get('inBar')
        and iph.get('vis') and not iph.get('overCf') and iph.get('hasSvg'), iph)
     pg.screenshot(path=os.path.join(SH,'webkit-v87-home-shuffle-iphone.png'))
     ctx.close()

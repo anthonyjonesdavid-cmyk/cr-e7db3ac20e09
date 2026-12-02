@@ -130,21 +130,23 @@ def check_home(pg, name, shot=None):
        not info['hasSeg'] and info['nTabs']==4 and all(b['text']=='' and b['hasSvg'] for b in info['btns']),
        info)
     labels=[b['label'] for b in info['btns']]
-    ok(f'{name}: four icon tabs (Home, Library, Timeline, Recently Added), 36–40px tappable targets',
+    vis_btns=[b for b in info['btns'] if b.get('w',0)>2]
+    ok(f'{name}: four icon tabs exist (Home, Library, Timeline, Recently Added); visible ones are 36–40px tappable targets',
        labels==['Home','Library','Timeline','Recently Added']
-       and all(36<=b['w']<=42 and 36<=b['h']<=42 for b in info['btns']),
+       and all(36<=b['w']<=42 and 36<=b['h']<=42 for b in vis_btns)
+       and len(vis_btns)>=3,
        info['btns'])
     active=[b for b in info['btns'] if b['tab']=='home'][0]
     ok(f'{name}: Home tab is the highlighted active tab',
        active['on'] and active['sel'] and not any(b['on'] for b in info['btns'] if b['tab']!='home')
        and info['vis']['home'] and not info['vis']['library'],
        active)
-    ok(f'{name}: icon tools sit on the volume shelf (not over the carousel), shuffle still next to +',
-       info['onShelf'] and info['toolsOnShelf'] and info['beforePlus'] and info['sameSize']
+    ok(f'{name}: icon tools sit on the volume shelf (not over the carousel)',
+       info['onShelf'] and info['toolsOnShelf']
        and not info['overCf'] and not info['gearOverCf']
-       and info['gear'] and info['shuffle'] and info['plus']
+       and info['gear'] and info['shuffle']
        and info['spines']>=1 and info['covers']>0,
-       {k:info[k] for k in ('onShelf','toolsOnShelf','beforePlus','sameSize','overCf','gearOverCf','barParent','gear','shuffle','plus','shelf')})
+       {k:info[k] for k in ('onShelf','toolsOnShelf','overCf','gearOverCf','barParent','gear','shuffle','shelf')})
     base=V89[name]
     cf_h=info['cf']['h'] if info['cf'] else 0
     hero_h=info['hero']['h'] if info['hero'] else 0
