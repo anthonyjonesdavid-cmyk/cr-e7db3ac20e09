@@ -61,5 +61,6 @@ python3 test/e2e_v29.py webkit               # two-page spreads: landscape full 
 python3 test/e2e_v30.py webkit               # shelf of volumes on Home + v31 spine fonts/full names/contrast sweep + v35 book spines (rounded, cylindrical shading, accent bands, no count/vol line, glow titles ≥7:1, shrink-to-fit, 50–90px, 4–6px gaps, 220ms tip-out) (grouping, colours + contrast, IDB cache, tap/slide, reduced motion), 4 sizes
 python3 test/e2e_v32.py webkit               # page sharpness: canvas backing >= CSS x DPR after turns/rotation, iOS caps (iPad UA), 4 sizes
 python3 test/e2e_v89.py webkit               # v89: Writers/Artists section removed from every series/book page; covers still render; credits remain on Issue Info
+python3 test/e2e_v90.py webkit               # v90: icon tabs on the Home shelf, larger carousel, no segmented header bar; iPad portrait/landscape, split, iPhone
 ```
 See CHANGELOG.md for the history.

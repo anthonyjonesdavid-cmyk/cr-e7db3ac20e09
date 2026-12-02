@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v90 — 2026-12-01
+
+- **Icons on the shelf.** The segmented Home / Library / Timeline / Recently Added control is gone from the header. Those four destinations are 40×40 icon-only buttons (house, books, clock, sparkle), the same size and style as shuffle and +, with the active tab highlighted in white. On Home they sit on the volume shelf with the gear on the left and shuffle and + on the right, as bookends around the spines — not a full-width bar — so the carousel can move up and grow into the freed space. Library, Timeline, Recently Added, and series pages keep the same compact icon set at the top so you can switch back, without bringing the old segmented bar back. The top safe area is respected (the Home carousel starts below it). Shuffle, foil shine, the v83 fly-off, the v81/v87 flicker fixes, the matched-color reader strip, and scroll-position memory are unchanged.
+- New suite `test/e2e_v90.py`.
+
 ## cr-v89 — 2026-12-01
 
 - **Writers and Artists are gone from series pages.** The pill-chip rows under the header art on a series or book page (Writers, Artists, and Covers) are removed, not hidden, and the space is closed up so the cover grid sits neatly under the header. Stored creator credits are unchanged and still show in Issue Info, About this issue, the Creators list, individual creator pages, and the Timeline artist filter. Home’s layout is unchanged.

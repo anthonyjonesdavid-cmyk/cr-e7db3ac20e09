@@ -95,7 +95,16 @@ function renderRecent(){ const g=$('#recGrid'); if(!g) return; const L=comics.sl
   if(g.dataset.sig===sig) return; g.dataset.sig=sig;
   g.innerHTML=L.length?L.map(c=>`<button class="lc" data-act="open" data-id="${c.id}" data-title="${esc(c.title)}" aria-label="${esc(c.title)}">${coverBox(c)}</button>`).join(''):`<div class="lempty" style="grid-column:1/-1">No comics yet.</div>`; }
 function renderShelf(){ renderHome(); renderLibrary(); if(ui.tab==='recent') renderRecent(); setTab(ui.tab); if(TL.on) renderTimeline(); }
-function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); $('#shelf').classList.toggle('hometab',t==='home'); if(typeof syncShufBtn==='function') syncShufBtn(); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); });
+function parkShelfChrome(){ const bar=document.querySelector('.topbar'); if(!bar) return; const shelf=$('#shelf'), home=$('#home'), rack=$('#rack');
+  if(bar.parentElement!==shelf){ if(rack&&rack.nextSibling) shelf.insertBefore(bar, rack.nextSibling); else if(home) shelf.insertBefore(bar, home); else shelf.appendChild(bar); }
+  document.querySelectorAll('.volshelf.with-tools').forEach(el=>el.classList.remove('with-tools')); }
+function dockShelfChrome(){ const bar=document.querySelector('.topbar'); if(!bar) return;
+  if(ui.tab==='home'){ const vs=document.querySelector('#homeScroll .volshelf'), hs=$('#homeScroll');
+    if(vs){ if(bar.parentElement!==vs) vs.insertBefore(bar, vs.firstChild); vs.classList.add('with-tools'); }
+    else if(hs){ if(bar.parentElement!==hs) hs.insertBefore(bar, hs.firstChild); }
+    else parkShelfChrome(); }
+  else parkShelfChrome(); }
+function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); $('#shelf').classList.toggle('hometab',t==='home'); if(typeof syncShufBtn==='function') syncShufBtn(); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); }); dockShelfChrome();
   $('#home').classList.toggle('hidden',t!=='home'); $('#library').classList.toggle('hidden',t!=='library'); const wasTL=TL.on; TL.on=t==='timeline'; $('#timeline').classList.toggle('hidden',!TL.on); if(TL.on&&!wasTL){ TL.pin=null; renderTimeline(); } $('#recent').classList.toggle('hidden',t!=='recent'); if(t!=='timeline'&&typeof BIN!=='undefined'&&BIN.on) closeBin(); if(typeof Rain!=='undefined') Rain.sync(false); if(t==='recent') renderRecent(); scopeUI(); if(t==='home') CF.size(); else if(t==='library') SCF.size(); }
 // series page = Library scoped to one series: just carousel + grid, a back chevron replaces the gear
 function scopeUI(){ $('#shelf').classList.toggle('scoped',ui.tab==='library'&&(ui.series!=null||!!ui.queue)); }
@@ -255,7 +264,8 @@ function renderSeriesHero(){ const sh=$('#seriesHero'); if(!sh) return;
 // v44: category rows (series + reading lists) under Continue Reading are behind this Settings toggle, off by default. Turn it on to bring them back.
 const homeRows=()=>!!store.get('homeRows',false);
 function renderHome(){
-  const el=$('#homeScroll'); if(!comics.length){ el.innerHTML=emptyHTML(); Drive.preload(); CF.items=[]; CF.el=null; return; }
+  parkShelfChrome();
+  const el=$('#homeScroll'); if(!comics.length){ el.innerHTML=emptyHTML(); Drive.preload(); CF.items=[]; CF.el=null; dockShelfChrome(); return; }
   const cf=heroList();
   const groups=new Map(); comics.forEach(c=>{ const s=(c.series||'').trim(); if(s){ if(!groups.has(s)) groups.set(s,[]); groups.get(s).push(c); } });
   let rows=''; const hid=new Set(rowPrefs().hidden);
@@ -265,7 +275,7 @@ function renderHome(){
   // Home rows: Recently Added + one per series only (Unread/Finished live as Library filter chips)
   el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero"><div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
   CF.mount($('#cf'),cf); const st=heroStart(cf); if(st){ CF.pos=st; CF.size(); }
-  syncShufBtn();
+  syncShufBtn(); dockShelfChrome(); if(typeof CF!=='undefined'&&CF.size) CF.size();
 }
 
 /* ---------- shelf of volumes (v30): one book spine per series/volume (Library grouping incl. Move to Series), on a dark wooden shelf ---------- */
@@ -377,9 +387,11 @@ const makeCF=()=>({items:[],pos:0,el:null,cw:240,sp:180,raf:0,shown:-1,
     // v46/v48 Home: covers grow or shrink to the space left; the whole cover must fit between the header and the spine shelf (flush on it), with Continue Reading below when the rows are off
     if(this.el.id==='cf'){ const hs=$('#homeScroll'), sh=hs&&hs.querySelector('.volshelf'), cr=hs&&hs.classList.contains('norows')&&hs.querySelector('#contRow');
       if(hs&&hs.clientHeight){ const px=(e,k)=>parseFloat(getComputedStyle(e)[k])||0, crH=cr?cr.offsetHeight+px(cr,'marginTop')+px(cr,'marginBottom')+px(cr.parentElement,'paddingBottom'):0;
-        const avail=hs.clientHeight-(sh?sh.offsetHeight:0)-crH-4-10-2;
+        const hero=hs.querySelector('.hero'), pad=(hero?(px(hero,'paddingTop')+px(hero,'paddingBottom')):12);
+        const avail=hs.clientHeight-(sh?sh.offsetHeight:0)-crH-4-pad-2;
         // v51: same .cf box as the series carousels (cover + reflection band = 1.66 x width)
-        const fitW=Math.min(Math.floor(avail/1.66),Math.round(vw*(vw<600?.5:.46))); if(fitW!==this.cw){ this.cw=Math.max(110,fitW); this.sp=this.cw*.8;
+        // v90: Home has no header bar, so the carousel can use the freed height (narrow cap raised slightly so iPhone can grow too)
+        const fitW=Math.min(Math.floor(avail/1.66),Math.round(vw*(vw<600?.56:.46))); if(fitW!==this.cw){ this.cw=Math.max(110,fitW); this.sp=this.cw*.8;
           { const cw=this.cw, T=7, P=1100, z=cw*.55+(T-1)*cw*.2, need=(vw/2)*(P+z)/P; this.gap=clamp((need-cw*.8)/(T-1),cw*.12,cw*.5);
             this.win=CF_WIN; for(let k=2;k<=CF_WIN;k++){ const f=P/(P+cw*.55+(k-1)*cw*.2); if((cw*.8+(k-1)*this.gap-cw*.32)*f>vw/2){ this.win=k; break; } } } } } }
     this.el.style.setProperty('--cw',this.cw+'px'); this.layout(); },
