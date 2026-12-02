@@ -116,8 +116,27 @@ const rotOn=()=>R.rot===R.vi&&R.rot!=null&&canRot();   // in-view 90° rotation 
 const frameWH=()=>{ const W=stage.clientWidth,H=stage.clientHeight; return rotOn()?[H,W]:[W,H]; };
 function setRot(on){ cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } R.rot=on?R.vi:null; renderView(); }
 // skipped blank pages (black + nearly white): the reader works on R.seq (visible page indices); R.ord maps page -> position in it
-function setSeq(){ const c=R.comic, on=c.skipBlack??store.get('skipBlack',true), sk=new Set(on?[...(c.blackPages||[]),...(c.whitePages||[])].filter(p=>p>0&&p<R.n):[]);
-  R.skip=sk; R.seq=[]; R.ord=new Map(); for(let i=0;i<R.n;i++) if(!sk.has(i)){ R.ord.set(i,R.seq.length); R.seq.push(i); } }
+// Page-turn still never skips page 0 (the cover slot). Width (lead) also skips a run of blank pages at the start of the issue.
+function skipSet(c,n,{lead=false}={}){ const on=c&&(c.skipBlack??store.get('skipBlack',true));
+  const blanks=new Set(on?[...(c.blackPages||[]),...(c.whitePages||[])].filter(p=>p>=0&&p<n):[]);
+  const sk=new Set(); for(let i=1;i<n;i++) if(blanks.has(i)) sk.add(i);
+  if(lead){ for(let i=0;i<n;i++){ if(blanks.has(i)) sk.add(i); else break; } }
+  if(n>0&&sk.size>=n) sk.delete(n-1);
+  return sk; }
+function applySeq(c,n,{lead=false}={}){ const sk=skipSet(c,n,{lead}), seq=[], ord=new Map();
+  for(let i=0;i<n;i++) if(!sk.has(i)){ ord.set(i,seq.length); seq.push(i); } return {skip:sk,seq,ord}; }
+// Classify blank pages at the start of an issue (page 0 was historically never scanned) so Width can skip them immediately.
+async function classifyLeading(doc,c,n){ if(!doc||!c||!(c.skipBlack??store.get('skipBlack',true))) return;
+  const knownB=new Set(c.blackPages||[]), knownW=new Set(c.whitePages||[]); const addB=[], addW=[];
+  for(let i=0;i<n-1;i++){ if(knownB.has(i)||knownW.has(i)) continue;
+    const page=await doc.getPage(i+1);
+    try{ const s=await pageBlackStats(page); if(s.black){ addB.push(i); knownB.add(i); } else if(s.white){ addW.push(i); knownW.add(i); } else break; }
+    finally{ page.cleanup(); } }
+  if(!addB.length&&!addW.length) return;
+  c.blackPages=[...new Set([...(c.blackPages||[]),...addB])].sort((a,b)=>a-b);
+  c.whitePages=[...new Set([...(c.whitePages||[]),...addW])].sort((a,b)=>a-b);
+  dbPut(c).catch(()=>{}); }
+function setSeq(){ const {skip,seq,ord}=applySeq(R.comic,R.n,{lead:typeof Fit!=='undefined'&&Fit.on}); R.skip=skip; R.seq=seq; R.ord=ord; }
 const ordOf=p=>R.ord.has(p)?R.ord.get(p):R.seq.length-1;
 function buildViews(){ const v=[], vh=[]; setSeq(); const S=R.seq;
   // 2-up: a wide two-page spread (w/h > SPREAD_AR) is one view on its own, full screen; it never pairs with a neighbour
@@ -322,7 +341,7 @@ async function openReader(id,opts={}){ const {push=true}=opts;
   R.fold=false; try{ R.fold=await turnIsFold(doc,c); }catch(e){ console.warn('page-turn detection failed',e); } if(R.comic!==c) return;
   R.rot=null; try{ await scanAspects(doc,c); }catch(e){ console.warn('page shapes',e); } if(R.comic!==c) return;
   R.spread=wantSpread(); R.half=wantHalf(); const at=opts.atCover?0:(c.page||0), half=opts.atCover?null:c.half; R.lastHalf=half?{s:at,h:half}:null; buildViews(); R.vi=clamp(viewOfPage(at,half),0,R.views.length-1);
-  if(Fit.want()) Fit.enter(); else renderView();
+  if(Fit.want()) await Fit.enter(); else renderView();
   if(needsBlack(c)) kickBlack(300);   /* not checked yet: checked now in the background, from the current page on; blank pages drop out in place */
   clearTimeout(R.uiT); R.uiT=setTimeout(()=>{ if(R.comic===c&&!scrubbing) readerEl.classList.remove('ui'); },1800);   // chrome slides away so the art fills the screen
 }
@@ -749,10 +768,12 @@ const Fit={
   list(){ return this.items().filter(x=>x.kind!=='div').map(x=>x.p); },
   sizeOf(i,h,book){ const b=book||this.currentBook()||currentBook(), W=stage.clientWidth, asp=b.aspects||R.aspects, comic=b.comic||R.comic;
     const ar0=(asp[i]||(comic&&comic.aspect)||0.66)||0.66, ar=h?ar0/2:ar0; return {w:W,h:Math.max(1,Math.round(W/ar))}; },
-  enter(){ cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } resetZoom(false); freeHi();
-    const keep=this.pageNow(), keepH=this.wantSingle()?((R.comic&&R.comic.half)||null):null; this.on=true; this.cur=keep; this.curH=keepH;
-    this.resetChain();
-    R.spread=false; R.half=false; buildViews(); R.vi=clamp(viewOfPage(keep),0,R.views.length-1);
+  async enter(){ cancelFlipNow(); if(P.on){ P.on=false; P.key=null; panelUI(false); } resetZoom(false); freeHi();
+    const keep=this.pageNow(), keepH=this.wantSingle()?((R.comic&&R.comic.half)||null):null; this.on=true; this.curH=keepH;
+    if(R.doc&&R.comic) await classifyLeading(R.doc,R.comic,R.n);
+    R.spread=false; R.half=false; buildViews();
+    this.cur=R.seq.includes(keep)?keep:(R.seq.find(i=>i>=keep)??R.seq[0]??keep);
+    this.resetChain(); R.vi=clamp(viewOfPage(this.cur),0,R.views.length-1);
     this.build(); this.sync(); updateChrome(); saveSoon(); },
   leave(){ const keep=this.cur; this.teardown(); this.on=false;
     R.spread=wantSpread(); R.half=wantHalf(); buildViews(); R.vi=clamp(viewOfPage(keep,this.curH),0,R.views.length-1);
@@ -975,9 +996,9 @@ const Fit={
     let aspects; if(Array.isArray(c.ars)&&c.ars.length===n) aspects=c.ars.slice();
     else { aspects=[]; for(let i=0;i<n;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}); aspects.push(+(vp.width/vp.height).toFixed(4)); } c.ars=aspects; }
     if(c.pages!==n) c.pages=n;
-    const on=c.skipBlack??store.get('skipBlack',true), sk=new Set(on?[...(c.blackPages||[]),...(c.whitePages||[])].filter(p=>p>0&&p<n):[]), seq=[];
-    for(let i=0;i<n;i++) if(!sk.has(i)) seq.push(i);
-    return {comic:c,doc,n,aspects,seq,skip:sk}; },
+    await classifyLeading(doc,c,n);
+    const {skip,seq}=applySeq(c,n,{lead:true});
+    return {comic:c,doc,n,aspects,seq,skip}; },
   appendBook(book){ const prev=this.chain[this.chain.length-1];
     if(prev&&R.viewEl) [...R.viewEl.querySelectorAll('.pg[data-end="1"][data-cid="'+prev.comic.id+'"]')].forEach(d=>{ if(this.io) try{ this.io.unobserve(d); }catch(e){} d.remove(); });
     this.chain.push(book);
@@ -1609,8 +1630,11 @@ function openNext(){ const n=R.next; if(!n) return; saveNow(); cancelFlipNow(); 
 
 // blank-black detection finished (or the setting changed) for the open comic: rebuild the page sequence in place, keeping the reader on the same page
 function reseq(){ if(!R.comic||!R.doc||!R.views.length) return; if(flip||animating||landing){ clearTimeout(R.reseqT); R.reseqT=setTimeout(reseq,250); return; }
-  const was=R.skip?[...R.skip].join():''; const cur=pagesOf(R.views[R.vi]).filter(p=>p!=null&&p<=R.n), p=cur.length?cur[0]:0, h=halfOf(R.vi);
-  buildViews(); if([...R.skip].join()===was){ return; } R.vi=clamp(viewOfPage(p,h),0,R.views.length-1); renderView(); }
+  const was=R.skip?[...R.skip].join():''; const cur=pagesOf(R.views[R.vi]).filter(p=>p!=null&&p<=R.n), p=Fit.on?Fit.cur:(cur.length?cur[0]:0), h=halfOf(R.vi);
+  buildViews(); if([...R.skip].join()===was){ return; }
+  if(Fit.on){ const b=Fit.currentBook&&Fit.currentBook(); if(b){ b.seq=R.seq.slice(); b.skip=R.skip; }
+    Fit.cur=R.seq.includes(p)?p:(R.seq.find(i=>i>=p)??R.seq[0]??p); }
+  R.vi=clamp(viewOfPage(Fit.on?Fit.cur:p,h),0,R.views.length-1); renderView(); }
 addEventListener('cr-black',e=>{ if(R.comic&&e.detail===R.comic.id) reseq(); });
 
 /* ================= Guided panel view ================= */

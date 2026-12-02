@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v95 — 2026-12-02
+
+- **Width mode skips a blank first page.** If an issue starts with a mostly black or mostly white page (the same check page-turn has used since v19 — including a black sheet whose only art is a small “TM & ©” copyright label), vertical scroll no longer shows it. The issue opens on the first real page (the cover). The same skip applies when you continue into the next issue from the end-of-issue **Continue to #N** card. Interior blank pages were already skipped; a saved position inside the issue and the page counter stay consistent with the visible pages. Page-turn mode is unchanged (it still does not skip page 0).
+- New suite `test/e2e_v95.py`.
+
+
 ## cr-v94 — 2026-12-02
 
 - **The RTL reading-direction toggle is gone.** The reader top bar no longer has the ⇄ RTL button — only **1 page** and **Width** remain, laid out next to each other with no leftover gap. The Right-to-left (manga) checkbox is also gone from the Edit comic sheet, and there is no RTL option in Settings. Reading is always left-to-right. If a comic or series previously had RTL saved, that flag is ignored so nobody gets stuck with reversed pages.

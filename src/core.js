@@ -238,7 +238,7 @@ function isRangeName(n){ const s=String(n||'').trim().replace(/[’‘]/g,"'");
    - at least 95% of it is near-black (luma < 32), ignoring a thin 3% border (scanner edges);
    - everything bright is one small blob (the copyright box: at most 3.5% of the page), with almost nothing bright outside it (<= 0.03%: no stars, windows, rain);
    - the black outside that blob is flat: dark mean <= 22 and spread (std) <= 4.5. Night-scene art has gradients/texture (std 5.8+ on our dark test pages). */
-const BLACK_V=2;   /* bump to re-check every comic */
+const BLACK_V=3;   /* v95: also classify page 0 so Width can skip a blank leading page */
 function blackStats(d,W,H){
   const m=Math.round(Math.min(W,H)*.03), x0=m, y0=m, x1=W-m, y1=H-m, w=x1-x0, h=y1-y0, N=w*h, L=new Float32Array(N), bright=new Uint8Array(N);
   let dark=0; for(let y=0;y<h;y++) for(let x=0;x<w;x++){ const i=((y+y0)*W+(x+x0))*4, l=.299*d[i]+.587*d[i+1]+.114*d[i+2], k=y*w+x; L[k]=l; if(l<32) dark++; else bright[k]=1; }
@@ -261,10 +261,10 @@ function blackStats(d,W,H){
 async function pageBlackStats(page){ const vp=page.getViewport({scale:1}), wide=vp.width>vp.height;
   const c=await renderToCanvas(page,wide?192:96,wide?144:144,1,40000); const x=c.getContext('2d',{willReadFrequently:true});
   const d=x.getImageData(0,0,c.width,c.height).data, s=blackStats(d,c.width,c.height); freeCanvas(c); return s; }
-// blank pages of a document (never page 0): {black:[...], white:[...]}, or null if cancelled. Yields between pages.
-// Scans from page `from` to the end first (where the reader is heading), then the rest. Black: gives up if a quarter of the pages look black.
-async function scanBlack(doc,{alive=()=>true,pause=()=>new Promise(r=>setTimeout(r,16)),from=1}={}){ const n=doc.numPages, black=[], white=[], f=clamp(from|0,1,Math.max(1,n-1));
-  const order=[]; for(let i=f;i<n;i++) order.push(i); for(let i=1;i<f;i++) order.push(i);
+// blank pages of a document: {black:[...], white:[...]}, or null if cancelled. Yields between pages.
+// Scans from page `from` to the end first (where the reader is heading), then the rest (including page 0). Black: gives up if a quarter of the pages look black.
+async function scanBlack(doc,{alive=()=>true,pause=()=>new Promise(r=>setTimeout(r,16)),from=0}={}){ const n=doc.numPages, black=[], white=[], f=clamp(from|0,0,Math.max(0,n-1));
+  const order=[]; for(let i=f;i<n;i++) order.push(i); for(let i=0;i<f;i++) order.push(i);
   for(const i of order){ if(!alive()) return null; await pause(); const page=await doc.getPage(i+1); try{ const s=await pageBlackStats(page); if(s.black) black.push(i); else if(s.white) white.push(i); } finally{ page.cleanup(); } }
   black.sort((a,b)=>a-b); white.sort((a,b)=>a-b); return {black:black.length>Math.max(3,n*.25)?[]:black, white}; }
 
