@@ -37,7 +37,7 @@ document.addEventListener('click',e=>{ const b=e.target.closest('.crn[data-creat
 function readerInfo(){ const c=R.comic; if(!c) return; const d=dateOf(c);
   modal(`<div class="mh"><h3>Issue Info</h3></div><div class="mb"><div class="rinfo"><img src="${cover(c)}" alt=""><div><b>${esc(c.title)}</b><span>${c.series?esc(c.series)+' · ':''}${d?esc(fmtDate(d)):'Unknown date'}</span></div></div>${creditsHTML(c)||'<p class="fhint">No creator credits for this issue.</p>'}</div><div class="mf"><button class="btn" data-r="about" id="riAbout">About this issue</button><button class="btn" data-r="done" id="riDone">Done</button></div>`,null,'rinfom').then(o=>{ if(o&&o.r==='about') openAbout(c.id); }); }
 
-/* ================= v54: Creators list (Library › Creators button) + series creators + edge-swipe back ================= */
+/* ================= v54: Creators list (Library › Creators button) + edge-swipe back ================= */
 function allCreators(){ const by=new Map();
   for(const c of comics){ const k=creditsOf(c); if(!k) continue; const seen=new Set();
     for(const [f,lab] of CR_ROLES) for(const n of k[f]){ const key=crKey(n); let e=by.get(key); if(!e) by.set(key,e={name:n,ids:new Set(),roles:new Set()}); e.ids.add(c.id); e.roles.add(lab); } }
@@ -58,10 +58,6 @@ $('#crlQ').addEventListener('input',e=>{ CRL.q=e.target.value; renderCreators();
 $('#crlSort').addEventListener('click',e=>{ const b=e.target.closest('button[data-s]'); if(!b) return; CRL.sort=b.dataset.s; renderCreators(); });
 $('#crlList').addEventListener('click',e=>{ const b=e.target.closest('[data-creator-row]'); if(!b) return; openCreator(b.dataset.creatorRow); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&CRL.on&&!CRP.on&&!document.querySelector('.mwrap')) closeCreators(); });
-// series page: the series' writers and artists, tappable, under the carousel
-function seriesCreatorsHTML(L){ const tally=f=>{ const m=new Map(); for(const c of L){ const k=creditsOf(c); if(k) for(const n of k[f]) m.set(n,(m.get(n)||0)+1); } return [...m.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,8).map(x=>x[0]); };
-  const row=(lab,N)=>N.length?`<div class="crrow"><span class="crl">${lab}</span><span class="crv">${N.map(crBtn).join('')}</span></div>`:'';
-  const h=row('Writers',tally('writer'))+row('Artists',tally('artist'))+row('Covers',tally('cover')); return h?`<div class="credits scred">${h}</div>`:''; }
 // left-edge swipe back on the creator page and the Creators list
 function edgeBack(el,back){ let d=null;
   el.addEventListener('touchstart',e=>{ const t=e.touches[0]; d=(e.touches.length===1&&t.clientX<=24)?{x:t.clientX,y:t.clientY,ok:false}:null; },{passive:true});

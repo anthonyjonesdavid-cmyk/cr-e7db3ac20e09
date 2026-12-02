@@ -674,7 +674,7 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #contRow .rc{width:calc(var(--rw)*.75)}
 #homeScroll .rows>#contRow{margin-top:14px}
 
-/* v54: Creators list, roles on creator covers, series creators */
+/* v54: Creators list, roles on creator covers */
 .crlbtn{height:40px;min-width:40px}
 @media (max-width:560px){.crlbtn .w{display:none}.crlbtn{padding:0 10px}}
 #creators{position:fixed;inset:0;z-index:59;background:#000;display:flex;flex-direction:column}#creators.hidden{display:none}
@@ -686,7 +686,6 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .crln{flex:1;min-width:0;font-size:16px;font-weight:600;color:#fff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.crln small{display:block;font-size:12px;font-weight:500;color:var(--mut)}
 .crlc{flex:none;color:var(--mut);font-size:14px;font-variant-numeric:tabular-nums}.crlr .i{flex:none;width:16px;height:16px;color:var(--el3)}
 .crc .tr{font-size:10.5px;color:#ff9f0a;font-weight:600}
-.scred{margin:4px var(--padr) 6px var(--padx)}
 
 /* v54: About this issue */
 #about{position:fixed;inset:0;z-index:58;background:#000;display:flex;flex-direction:column}#about.hidden{display:none}
@@ -1123,7 +1122,7 @@ if('serviceWorker' in navigator && location.protocol!=='file:'){
   // v87: never reload on controllerchange — that restarted the opening grid a second or two in.
   // A waiting worker is asked to take over after the grid, or on the next launch.
   addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=88',{updateViaCache:'none'}).then(async r=>{
+    navigator.serviceWorker.register('sw.js?v=89',{updateViaCache:'none'}).then(async r=>{
       try{ await r.update(); }catch(e){}
       const take=()=>{ if(r.waiting) r.waiting.postMessage('skipWaiting'); };
       const after=()=>{ if(window.__crSplashDone) window.__crSplashDone.then(take); else take(); };
@@ -1747,7 +1746,7 @@ function renderSeriesHero(){ const sh=$('#seriesHero'); if(!sh) return;
   const L=seriesHeroList(ui.series), sig=ui.series+'|'+L.map(c=>c.id+'.'+(c.coverV||'')).join(',');
   if(sh.dataset.sig===sig) return; sh.dataset.sig=sig; SCF.stop();
   if(!L.length){ sh.innerHTML=''; SCF.el=null; SCF.items=[]; return; }
-  sh.innerHTML=`<div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>${typeof seriesCreatorsHTML==='function'?seriesCreatorsHTML(L):''}`; SCF.mount($('#scf'),L); }
+  sh.innerHTML=`<div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>`; SCF.mount($('#scf'),L); }
 // v44: category rows (series + reading lists) under Continue Reading are behind this Settings toggle, off by default. Turn it on to bring them back.
 const homeRows=()=>!!store.get('homeRows',false);
 function renderHome(){
@@ -4402,7 +4401,7 @@ document.addEventListener('click',e=>{ const b=e.target.closest('.crn[data-creat
 function readerInfo(){ const c=R.comic; if(!c) return; const d=dateOf(c);
   modal(`<div class="mh"><h3>Issue Info</h3></div><div class="mb"><div class="rinfo"><img src="${cover(c)}" alt=""><div><b>${esc(c.title)}</b><span>${c.series?esc(c.series)+' · ':''}${d?esc(fmtDate(d)):'Unknown date'}</span></div></div>${creditsHTML(c)||'<p class="fhint">No creator credits for this issue.</p>'}</div><div class="mf"><button class="btn" data-r="about" id="riAbout">About this issue</button><button class="btn" data-r="done" id="riDone">Done</button></div>`,null,'rinfom').then(o=>{ if(o&&o.r==='about') openAbout(c.id); }); }
 
-/* ================= v54: Creators list (Library › Creators button) + series creators + edge-swipe back ================= */
+/* ================= v54: Creators list (Library › Creators button) + edge-swipe back ================= */
 function allCreators(){ const by=new Map();
   for(const c of comics){ const k=creditsOf(c); if(!k) continue; const seen=new Set();
     for(const [f,lab] of CR_ROLES) for(const n of k[f]){ const key=crKey(n); let e=by.get(key); if(!e) by.set(key,e={name:n,ids:new Set(),roles:new Set()}); e.ids.add(c.id); e.roles.add(lab); } }
@@ -4423,10 +4422,6 @@ $('#crlQ').addEventListener('input',e=>{ CRL.q=e.target.value; renderCreators();
 $('#crlSort').addEventListener('click',e=>{ const b=e.target.closest('button[data-s]'); if(!b) return; CRL.sort=b.dataset.s; renderCreators(); });
 $('#crlList').addEventListener('click',e=>{ const b=e.target.closest('[data-creator-row]'); if(!b) return; openCreator(b.dataset.creatorRow); });
 document.addEventListener('keydown',e=>{ if(e.key==='Escape'&&CRL.on&&!CRP.on&&!document.querySelector('.mwrap')) closeCreators(); });
-// series page: the series' writers and artists, tappable, under the carousel
-function seriesCreatorsHTML(L){ const tally=f=>{ const m=new Map(); for(const c of L){ const k=creditsOf(c); if(k) for(const n of k[f]) m.set(n,(m.get(n)||0)+1); } return [...m.entries()].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).slice(0,8).map(x=>x[0]); };
-  const row=(lab,N)=>N.length?`<div class="crrow"><span class="crl">${lab}</span><span class="crv">${N.map(crBtn).join('')}</span></div>`:'';
-  const h=row('Writers',tally('writer'))+row('Artists',tally('artist'))+row('Covers',tally('cover')); return h?`<div class="credits scred">${h}</div>`:''; }
 // left-edge swipe back on the creator page and the Creators list
 function edgeBack(el,back){ let d=null;
   el.addEventListener('touchstart',e=>{ const t=e.touches[0]; d=(e.touches.length===1&&t.clientX<=24)?{x:t.clientX,y:t.clientY,ok:false}:null; },{passive:true});

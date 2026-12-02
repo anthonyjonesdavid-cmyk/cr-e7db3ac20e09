@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v89 — 2026-12-01
+
+- **Writers and Artists are gone from series pages.** The pill-chip rows under the header art on a series or book page (Writers, Artists, and Covers) are removed, not hidden, and the space is closed up so the cover grid sits neatly under the header. Stored creator credits are unchanged and still show in Issue Info, About this issue, the Creators list, individual creator pages, and the Timeline artist filter. Home’s layout is unchanged.
+- New suite `test/e2e_v89.py`.
+
 ## cr-v88 — 2026-12-01
 
 - **Foil shine on the opening grid.** On each launch, three or four covers in the intro grid get a brief holographic foil shimmer — a diagonal iridescent streak that sweeps across the cover once (about 600–900 ms, slightly staggered). It finishes before or as the outward fly-off starts. The effect is a CSS overlay only (no canvas, no layout change). It is skipped when Reduce Motion is on. The v81 flicker fix, the v87 no-reload-mid-intro fix, and the v83 fly-off timing are unchanged, and Home’s layout is unchanged.

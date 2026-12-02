@@ -251,7 +251,7 @@ function renderSeriesHero(){ const sh=$('#seriesHero'); if(!sh) return;
   const L=seriesHeroList(ui.series), sig=ui.series+'|'+L.map(c=>c.id+'.'+(c.coverV||'')).join(',');
   if(sh.dataset.sig===sig) return; sh.dataset.sig=sig; SCF.stop();
   if(!L.length){ sh.innerHTML=''; SCF.el=null; SCF.items=[]; return; }
-  sh.innerHTML=`<div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>${typeof seriesCreatorsHTML==='function'?seriesCreatorsHTML(L):''}`; SCF.mount($('#scf'),L); }
+  sh.innerHTML=`<div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>`; SCF.mount($('#scf'),L); }
 // v44: category rows (series + reading lists) under Continue Reading are behind this Settings toggle, off by default. Turn it on to bring them back.
 const homeRows=()=>!!store.get('homeRows',false);
 function renderHome(){
