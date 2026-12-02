@@ -274,8 +274,7 @@ function updateChrome(){ let ps=pagesOf(R.views[R.vi]).filter(p=>p<R.n); if(!ps.
   if(R.half){ N=R.views.length-1; a=b=Math.min(R.vi+1,N); }   // the end card isn't counted   // portrait half pages: counter + scrubber count halves
   if(Fit.on){ const units=Fit.units(); N=units.length||1; if(Fit.cur>=R.n) a=b=N; else { const k=Fit.unitIndex(); a=b=clamp(k+1,1,N); } }
   $('#pgText').textContent=(a===b?a:`${a}–${b}`)+' / '+N;
-  const s=$('#scrub'); s.max=N; s.value=b; s.dir=R.rtl?'rtl':'ltr'; s.style.setProperty('--pct',(N>1?(b-1)/(N-1)*100:100)+'%');
-  $('#rRtl').classList.toggle('on',R.rtl); $('#rRtl').setAttribute('aria-pressed',R.rtl);
+  const s=$('#scrub'); s.max=N; s.value=b; s.dir='ltr'; s.style.setProperty('--pct',(N>1?(b-1)/(N-1)*100:100)+'%');
   const ro=$('#rRotate'); ro.classList.toggle('hidden',Fit.on||!canRot()); ro.classList.toggle('on',rotOn()); ro.setAttribute('aria-pressed',rotOn()); ro.setAttribute('aria-label',rotOn()?'Undo rotate':'Rotate spread to fill the screen');
   const sp=$('#rSpread');
   const showFit=Fit.on&&(Fit.wantSingle()||Fit.hasWide());
@@ -312,7 +311,7 @@ async function openReader(id,opts={}){ const {push=true}=opts;
   if(push) try{ history.pushState({r:id},'','#/read/'+id); }catch(e){}
   // reading list context: opened from a list row -> that list's order decides the next issue (remembered for Continue reading / reload)
   if('queue' in opts){ c.lastQueue=opts.queue||null; } const lq=queues.find(q=>q.id===c.lastQueue&&q.items.includes(c.id)); R.queue=lq?lq.id:null;
-  R.gen++; R.comic=c; Wake.sync(); if(typeof Rain!=='undefined') Rain.sync(false); R.n=c.pages; R.rtl=!!c.rtl; R.aspects=new Array(c.pages).fill(c.aspect||0.66); R.vi=0; R.views=[];
+  R.gen++; R.comic=c; Wake.sync(); if(typeof Rain!=='undefined') Rain.sync(false); R.n=c.pages; R.rtl=false; R.aspects=new Array(c.pages).fill(c.aspect||0.66); R.vi=0; R.views=[];
   const fromShelf=readerEl.classList.contains('hidden');
   Fit.teardown(); Fit.on=false; Fit.sync(); Inks.sync();
   hideToast(); readerEl.classList.remove('hidden'); readerEl.classList.add('ui'); $('#shelf').classList.add('hidden'); $('#rTitle').textContent=c.title; zoomer.replaceChildren(); R.viewEl=null;
@@ -333,7 +332,6 @@ function closeReader(){ Bag.finish(true); if(typeof PAGE_RET==='function'){ cons
   readerEl.classList.add('hidden'); if(typeof PageTop!=='undefined') PageTop.reset(); $('#shelf').classList.remove('hidden'); renderShelf(); kickBlack(3000); }
 $('#rBack').onclick=()=>{ if(history.state&&history.state.r) history.back(); else { try{history.replaceState(null,'',location.pathname+location.search)}catch(e){} closeReader(); } };
 addEventListener('popstate',()=>{ const m=location.hash.match(/^#\/read\/(.+)$/); if(m){ if(!R.comic||R.comic.id!==m[1]) openReader(m[1],{push:false}); } else if(R.comic) closeReader(); });
-$('#rRtl').onclick=()=>{ R.rtl=!R.rtl; R.comic.rtl=R.rtl; dbPut(R.comic); cancelFlipNow(); if(R.half) relayout(true); else renderView(); toast(R.rtl?'Right-to-left (manga) on':'Left-to-right'); };
 $('#rRotate').onclick=()=>setRot(!rotOn());
 $('#rSpread').onclick=()=>{ if(Fit.on){ Fit.toggleSingle(); return; } store.set('singleLandscape',!store.get('singleLandscape',false)); relayout(true); };
 $('#rFit').onclick=()=>Fit.toggle();
@@ -726,7 +724,7 @@ const Fit={
         else out.push({kind:'pg',p:i,h:null,book:b,cid}); }
     });
     const last=books[books.length-1], nx=last&&nextIssue(last.comic);
-    if(last&&!nx) out.push({kind:'pg',p:last.n,h:null,book:last,cid:last.comic&&last.comic.id,end:true});
+    if(last) out.push({kind:'end',p:last.n,h:null,book:last,cid:last.comic&&last.comic.id,end:true,next:nx||null});
     return out; },
   units(){ const cid=R.comic&&R.comic.id, b=this.currentBook(), n=b&&b.n!=null?b.n:R.n;
     return this.items().filter(x=>x.kind!=='div'&&x.cid===cid&&x.p<n); },
@@ -767,31 +765,56 @@ const Fit={
   mkPage(it){ const i=it.p, h=it.h, book=it.book||this.bookOf(it.cid)||currentBook(), r=this.sizeOf(i,h,book), d=document.createElement('div');
     d.className='pg loading'; d.dataset.p=i; d.dataset.cid=book.comic&&book.comic.id||''; if(h) d.dataset.half=h; if(it.end) d.dataset.end='1';
     d.style.width=r.w+'px'; d.style.height=r.h+'px'; pagePlaceholder(d,i,this.labelOf(i,h,book),d.dataset.cid); return d; },
+  mkEnd(book,next){ const n=next||null, c=book.comic||{}, d=document.createElement('div');
+    d.className='pg fit-end'; d.dataset.p=book.n; d.dataset.cid=c.id||''; d.dataset.end='1';
+    d.style.width=stage.clientWidth+'px'; d.style.height=Math.round(Math.max(420,stage.clientHeight*.92))+'px';
+    const no=n?issueNo(n.title):Infinity, go=n?((no!==Infinity)?'Continue to #'+no:'Continue to '+(n.title||'next issue')):'';
+    d.innerHTML='<div class="fit-end-inner">'+
+      '<div class="fit-end-kicker">End of issue</div>'+
+      '<div class="fit-end-title">'+esc('End of '+(c.title||'this issue'))+'</div>'+
+      (n?('<button type="button" class="pillbtn fit-end-go" id="fitEndNext" data-act="next">'+
+        '<img class="fit-end-cover" alt="" aria-hidden="true">'+
+        '<span class="fit-end-go-label">'+esc(go)+'</span></button>'):'')+
+      '<button type="button" class="pillbtn ghost fit-end-lib" id="fitEndLib" data-act="library">Back to Library</button></div>';
+    if(n){ const img=d.querySelector('.fit-end-cover'); const u=typeof cover==='function'?cover(n):''; if(u) img.src=u;
+      else nextCover(n,240,360).then(cv=>{ if(!d.isConnected||!cv) return; img.src=cv.toDataURL('image/jpeg',.82); }).catch(()=>{}); }
+    d.addEventListener('pointerdown',e=>{ if(e.target.closest&&e.target.closest('[data-act]')) e.stopPropagation(); },true);
+    d.addEventListener('click',e=>{ const act=e.target.closest&&e.target.closest('[data-act]'); if(!act) return;
+      e.preventDefault(); e.stopPropagation();
+      if(act.dataset.act==='library'){ const b=$('#rBack'); if(b) b.click(); }
+      else if(act.dataset.act==='next') this.continueNext(); });
+    return d; },
+  async continueNext(){ if(!this.on||this._extending) return; const last=(this.chain||[])[this.chain.length-1], nxt=last&&nextIssue(last.comic); if(!nxt) return;
+    const btn=$('#fitEndNext'); if(btn) btn.disabled=true;
+    await this.extend(1);
+    const div=R.viewEl&&R.viewEl.querySelector('.fit-div[data-cid="'+(nxt.id||'')+'"]');
+    if(div){ this.lock=true; stage.scrollTop=div.offsetTop; this.lock=false; }
+    this.fillVisible(); if(typeof this.onScroll==='function') this.onScroll(); },
   build(){ if(this.io){ this.io.disconnect(); this.io=null; } if(this._onScroll) stage.removeEventListener('scroll',this._onScroll);
     if(!this.chain||!this.chain.length) this.resetChain();
     stage.classList.add('fitw'); zoomer.style.transform=''; zoomer.classList.remove('anim');
     const view=document.createElement('div'); view.className='view strip';
-    this.items().forEach(it=>{ view.appendChild(it.kind==='div'?this.mkDiv(it.book):this.mkPage(it)); });
+    this.items().forEach(it=>{ view.appendChild(it.kind==='div'?this.mkDiv(it.book):it.kind==='end'?this.mkEnd(it.book,it.next):this.mkPage(it)); });
     const oldView=R.viewEl; zoomer.replaceChildren(view); R.viewEl=view; releaseTree(oldView);
     this.io=new IntersectionObserver(es=>es.forEach(en=>{ if(en.isIntersecting){ if(this.inKeep(en.target)) this.fill(en.target); } else if(!this.inKeep(en.target)) this.vacate(en.target); }),{root:stage,rootMargin:'20% 0px',threshold:0});
     view.querySelectorAll('.pg').forEach(d=>this.io.observe(d));
     this._onScroll=()=>this.onScroll(); stage.addEventListener('scroll',this._onScroll,{passive:true});
     this.lock=true; const el=this.el(this.cur,this.curH,R.comic&&R.comic.id); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); this.trimSoon(); this.extendSoon(); },
   relayout(){ if(!this.on||!R.viewEl) return;
-    const want=this.items(), have=[...R.viewEl.children].map(d=>d.classList.contains('fit-div')?{kind:'div',cid:d.dataset.cid}:{kind:'pg',p:+d.dataset.p,h:d.dataset.half||null,cid:d.dataset.cid});
-    const same=want.length===have.length&&want.every((x,i)=>x.kind===(have[i].kind||'pg')&&(x.cid||'')===(have[i].cid||'')&&(x.kind==='div'||(x.p===have[i].p&&(x.h||null)===(have[i].h||null))));
+    const want=this.items(), have=[...R.viewEl.children].map(d=>d.classList.contains('fit-div')?{kind:'div',cid:d.dataset.cid}:(d.classList.contains('fit-end')||d.dataset.end)?{kind:'end',cid:d.dataset.cid,p:+d.dataset.p}:{kind:'pg',p:+d.dataset.p,h:d.dataset.half||null,cid:d.dataset.cid});
+    const same=want.length===have.length&&want.every((x,i)=>x.kind===(have[i].kind||'pg')&&(x.cid||'')===(have[i].cid||'')&&(x.kind==='div'||x.kind==='end'||(x.p===have[i].p&&(x.h||null)===(have[i].h||null))));
     if(!same){ this.build(); updateChrome(); return; }
     const el=this.el(this.cur,this.curH), frac=el?(stage.scrollTop-el.offsetTop)/Math.max(1,el.offsetHeight):0;
-    want.forEach(it=>{ if(it.kind==='div') return; const d=this.el(it.p,it.h,it.cid), r=this.sizeOf(it.p,it.h,it.book); if(!d) return; d.style.width=r.w+'px'; d.style.height=r.h+'px'; const cv=d.querySelector('canvas:not(.tile)'); if(cv) placeCanvas(cv,r.w,r.h,'c'); });
+    want.forEach(it=>{ if(it.kind==='div') return; if(it.kind==='end'){ const d=this.el(it.p,null,it.cid); if(d){ d.style.width=stage.clientWidth+'px'; d.style.height=Math.round(Math.max(420,stage.clientHeight*.92))+'px'; } return; } const d=this.el(it.p,it.h,it.cid), r=this.sizeOf(it.p,it.h,it.book); if(!d) return; d.style.width=r.w+'px'; d.style.height=r.h+'px'; const cv=d.querySelector('canvas:not(.tile)'); if(cv) placeCanvas(cv,r.w,r.h,'c'); });
     this.lock=true; const n=this.el(this.cur,this.curH); if(n) stage.scrollTop=n.offsetTop+frac*n.offsetHeight; this.lock=false; this.fillVisible(); updateChrome(); },
-  fill(d,prio){ if(!d||!d.isConnected||d.classList.contains('fit-div')) return; const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h,this.bookOf(d.dataset.cid));
+  fill(d,prio){ if(!d||!d.isConnected||d.classList.contains('fit-div')||d.classList.contains('fit-end')||d.dataset.end) return; const i=+d.dataset.p, h=d.dataset.half||null, r=this.sizeOf(i,h,this.bookOf(d.dataset.cid));
     if(!this.inKeep(d)) return;   // v84/v85: only the lookahead window holds bitmaps
     const cv=d.querySelector('canvas:not(.tile)');
     if(d.dataset.w==String(r.w)&&d.dataset.h==String(r.h)&&cv&&cv.width>0&&!d.dataset.interim&&!d.classList.contains('loading')){
       if(Inks.want()&&this.inNear(d)){ const ent=Inks.entryOf(d); if(ent&&!inksReady(ent,h?r.w*2:r.w)) Inks.ensure(ent,h?r.w*2:r.w,{el:d,prio:prio||1}); }
       return; }
     fillPage(d,i,r.w,r.h,'c',prio||0,h); },
-  vacate(d){ if(!d||(+d.dataset.p===this.cur&&(d.dataset.half||null)===(this.curH||null))) return;
+  vacate(d){ if(!d||d.classList.contains('fit-end')||d.dataset.end) return; if(+d.dataset.p===this.cur&&(d.dataset.half||null)===(this.curH||null)) return;
     if(this.inKeep(d)) return;   // v85: never drop a page that's still in the lookahead window (IO used to)
     if(!d.querySelector('canvas')&&d.classList.contains('loading')&&d.querySelector('img.pg-ph,.phn')) return;
     const gone=[...d.querySelectorAll('canvas,.phn,img.pg-ph,.inks-prev')]; gone.forEach(x=>x.remove()); gone.forEach(x=>{ if(x.tagName==='CANVAS') releaseCanvas(x); else releaseTree(x); }); d.classList.remove('inks-live');
@@ -935,13 +958,10 @@ const Fit={
     this.lock=true; const el=this.el(q,hh,cid); if(el) stage.scrollTop=el.offsetTop; this.lock=false; this.fillVisible(); updateChrome(); saveSoon(); },
   step(dir){ if(!this.on) return; const L=this.items().filter(x=>x.kind!=='div'), cid=R.comic&&R.comic.id;
     const k=Math.max(0,L.findIndex(x=>x.p===this.cur&&(x.h||null)===(this.curH||null)&&(!cid||x.cid===cid))); const t=L[clamp(k+dir,0,L.length-1)]; if(!t) return; this.goTo(t.p,t.h,t.cid); },
-  extendSoon(){ if(!this.on||!R.viewEl||this._extending) return; const chain=this.chain||[]; if(!chain.length) return;
-    const last=chain[chain.length-1], first=chain[0], H=stage.clientHeight, y0=stage.scrollTop, y1=y0+H;
-    if(this.dir>=0&&last&&nextIssue(last.comic)){ const pgs=[...R.viewEl.querySelectorAll('.pg[data-cid="'+last.comic.id+'"]')]; const tip=pgs[pgs.length-1];
-      if(tip&&tip.offsetTop-y1<H*3) this.extend(1); }
-    if(this.dir<=0&&first&&prevIssue(first.comic)){ const tip=R.viewEl.querySelector('.pg[data-cid="'+first.comic.id+'"]');
-      if(tip&&tip.offsetTop+tip.offsetHeight>y0-H*2) this.extend(-1); } },
-  async extend(dir){ if(this._extending||!this.on) return; dir=dir>=0?1:-1;
+  // v94: never auto-prepend earlier issues (that scroll-anchor restore jumped readers back several issues)
+  // and never auto-append the next issue — the end card asks first, then continueNext() calls extend(1).
+  extendSoon(){},
+  async extend(dir){ if(this._extending||!this.on||dir<0) return; dir=1;
     const edge=dir>0?(this.chain||[])[this.chain.length-1]:(this.chain||[])[0]; if(!edge) return;
     const nxt=dir>0?nextIssue(edge.comic):prevIssue(edge.comic); if(!nxt) return;
     if((this.chain||[]).some(b=>b.comic.id===nxt.id)) return;
@@ -962,7 +982,7 @@ const Fit={
     if(prev&&R.viewEl) [...R.viewEl.querySelectorAll('.pg[data-end="1"][data-cid="'+prev.comic.id+'"]')].forEach(d=>{ if(this.io) try{ this.io.unobserve(d); }catch(e){} d.remove(); });
     this.chain.push(book);
     const frag=document.createDocumentFragment(); frag.appendChild(this.mkDiv(book));
-    this.items().filter(it=>it.kind!=='div'&&it.cid===book.comic.id).forEach(it=>frag.appendChild(this.mkPage(it)));
+    this.items().filter(it=>it.cid===book.comic.id&&it.kind!=='div').forEach(it=>frag.appendChild(it.kind==='end'?this.mkEnd(it.book,it.next):this.mkPage(it)));
     R.viewEl.appendChild(frag);
     R.viewEl.querySelectorAll('.pg[data-cid="'+book.comic.id+'"]').forEach(d=>{ if(this.io) this.io.observe(d); });
     this._win=null; this.prefetch(); },
@@ -1325,7 +1345,7 @@ function pageSpan(){ const v=R.views[R.vi], g=geom(v,halfOf(R.vi)); return v.len
 function stagePt(e){ const b=stage.getBoundingClientRect(); return {x:e.clientX-b.left,y:e.clientY-b.top}; }
 stage.addEventListener('pointerdown',e=>{
   if(!R.doc||(e.pointerType==='mouse'&&e.button!==0)) return;
-  if(Fit.on){ drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t0:tstamp(e),mode:null,s:[],fit:true}; return; }
+  if(Fit.on){ if(e.target&&e.target.closest&&e.target.closest('.fit-end [data-act],.fit-end button')) return; drag={id:e.pointerId,x0:e.clientX,y0:e.clientY,t0:tstamp(e),mode:null,s:[],fit:true}; return; }
   ptrs.set(e.pointerId,stagePt(e)); try{ stage.setPointerCapture(e.pointerId); }catch(_){}
   if(ptrs.size===2){ if(drag&&drag.mode==='flip'&&flip&&!animating) animateP(flip.p,0,160,easeOut,()=>finishFlip(false)); drag=null; if(P.on){ if(P.busy) return; dropPanels(); } startPinch(); return; }
   if(ptrs.size>2||suppressUntilAllUp) return;
@@ -1350,6 +1370,7 @@ stage.addEventListener('pointermove',e=>{
 });
 function pointerEnd(e,cancelled){
   if(drag&&drag.fit){ const d=drag; if(e.pointerId!==d.id) return; drag=null;   // v64: fit-width pointers never enter ptrs (pointerdown returns early), so fit taps are handled here — before v64 they never reached onTap at all
+    if(e.target&&e.target.closest&&e.target.closest('.fit-end [data-act],.fit-end button')) return;
     const dx=e.clientX-d.x0, dy=e.clientY-d.y0, dt=tstamp(e)-d.t0; if(!cancelled&&!d.mode&&Math.hypot(dx,dy)<G.TAP_SLOP&&dt<G.TAP_MS) onTap(stagePt(e)); return; }
   if(!ptrs.has(e.pointerId)) return; ptrs.delete(e.pointerId);
   if(pinch){ if(ptrs.size<2){ endPinch(); suppressUntilAllUp=ptrs.size>0; } return; }

@@ -255,16 +255,7 @@ with sync_playwright() as p:
     pg.evaluate('__cr.fit.goTo(2,"L")'); pg.wait_for_timeout(350); wait_fit(pg); show_ui(pg)
     pg.screenshot(path=os.path.join(SH,f'{ENG}-v67-fitwidth-1up-ipad-landscape.png'))
 
-    # RTL: halves swap to R then L
-    pg.click('#rRtl'); pg.wait_for_timeout(350); wait_fit(pg); show_ui(pg)
-    rtl=pg.evaluate("""()=>{
-      const wide=[...document.querySelectorAll('#stage.fitw .pg')].filter(d=>+d.dataset.p===2);
-      return {order:wide.map(d=>d.dataset.half), rtl:window.__cr.R.rtl, curH:window.__cr.fit.curH};
-    }""")
-    ok(f'{lab}: RTL 1-up shows the right half first, then the left',
-       rtl['order']==['R','L'] and rtl['rtl'] is True, json.dumps(rtl))
-    # back to LTR so the rest stays predictable
-    pg.click('#rRtl'); pg.wait_for_timeout(250)
+    # RTL 1-up retired in cr-v94 (reading direction is always LTR).
 
     # Toggle back to 2-up: one element again
     show_ui(pg); pg.click('#rSpread'); pg.wait_for_timeout(350); wait_fit(pg)

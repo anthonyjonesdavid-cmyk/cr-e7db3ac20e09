@@ -245,21 +245,8 @@ with sync_playwright() as p:
        not hid['ui'] and (hid['vis']=='hidden' or hid['by']>=hid['vh']-2 or hid['botY']>=hid['vh']-2),
        json.dumps(hid))
 
-    # ---------- RTL ----------
-    show_ui(pg)
-    pg.click('#rRtl'); pg.wait_for_timeout(200); show_ui(pg)
-    rtl_path=[]
-    for v in (1,7,13):
-        peek(pg,v); wait_thumb(pg); rtl_path.append(bubble_state(pg))
-    ok(f'{lab}: RTL scrub direction is reversed (page 1 on the right, last on the left)',
-       rtl_path[0]['scrub']['dir']=='rtl' and rtl_path[0]['cx']>rtl_path[-1]['cx']+40
-       and rtl_path[0]['label']=='1' and rtl_path[-1]['label']=='13'
-       and all(abs(st['cx']-st['thumbX'])<=24 or st['x']<=1 or st['x']+st['w']>=st['vw']-1 for st in rtl_path)
-       and all(st['x']>=0 and st['x']+st['w']<=st['vw']+1 for st in rtl_path),
-       json.dumps([{'v':st['scrub']['v'],'cx':round(st['cx'],1),'thumbX':round(st['thumbX'],1),'dir':st['scrub']['dir']} for st in rtl_path]))
-    release(pg); pg.wait_for_timeout(300)
-    # turn RTL back off
-    show_ui(pg); pg.click('#rRtl'); pg.wait_for_timeout(150); back(pg)
+    # RTL scrub retired in cr-v94 (reading direction is always LTR).
+    back(pg)
 
     # ---------- Width / 1 page + wide spread preview ----------
     open_c(pg,'Facing Pages 01'); show_ui(pg); wait_painted(pg)

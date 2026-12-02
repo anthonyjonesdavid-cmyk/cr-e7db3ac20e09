@@ -105,12 +105,8 @@ with sync_playwright() as p:
     pg.screenshot(path=f'{SH}/{ENG}-v21-panel-ipad-landscape.png')
     ok('landscape 2-up: panels of both visible pages, left page first',s['n']>=8 and s['keys'][0].startswith('1:') and s['keys'][-1].startswith('2:'),json.dumps(s['keys']))
     pg.evaluate('__cr.panels.exit(false)'); pg.set_viewport_size({'width':1024,'height':1366}); pg.wait_for_timeout(700)
-    # RTL
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(300); pg.evaluate('__cr.toggleUI(false)'); pg.evaluate('__cr.jumpTo(1)'); wait_render(pg); pg.wait_for_timeout(300)
-    s=enter(pg,0); pg.evaluate(SWIPE,{'x':x0+W*.4,'y':y0+H*.5,'dx':90}); settle(pg); s=ps(pg)
-    ok('RTL: swipe right -> next panel; side-by-side panels right-first',s['on'] and s['i']==1 and s['keys']==['1:0','1:1','1:2','1:3'],json.dumps(s))
-    pr=pg.evaluate("(()=>{const L=__cr.panels.P.list; return [L[1].r.x,L[2].r.x]})()"); ok('RTL: panel 2 sits right of panel 3',pr[0]>pr[1],str(pr))
-    pg.evaluate('__cr.panels.exit(false)'); pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(300); pg.evaluate('__cr.toggleUI(false)')
+    # RTL panel order retired in cr-v94 (reading direction is always LTR).
+    pg.evaluate('__cr.panels.exit(false)')
     # setting off
     pg.evaluate("localStorage.setItem('cr.panelView','false')"); pg.evaluate(TAP,{'x':x0+W*.5,'y':y0+H*.4,'n':2}); pg.wait_for_timeout(500); s=ps(pg)
     ok('setting off: double-tap = plain 2.5x zoom',not s['on'] and abs(s['z']-2.5)<.01,json.dumps(s)); pg.evaluate(TAP,{'x':x0+W*.5,'y':y0+H*.4,'n':2}); pg.wait_for_timeout(400)

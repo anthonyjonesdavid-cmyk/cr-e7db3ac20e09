@@ -327,42 +327,70 @@ with sync_playwright() as p:
     set_prefs(pg, inks=False); open_title('Width Next 01')
     to_top(pg); pg.wait_for_timeout(400)
 
-    # Scroll toward the end of issue 1 so the next issue is chained, with a slim title divider
+    # v94: scrolling to the end of issue 1 must show a choose-next card, not auto-append #2
     reached=pg.evaluate("""async ()=>{
       const st=document.getElementById('stage');
       const cid=()=>window.__cr.R.comic&&window.__cr.R.comic.id;
-      for(let i=0;i<100;i++){
+      for(let i=0;i<120;i++){
+        const end=document.querySelector('#stage.fitw .pg.fit-end, #stage.fitw .pg[data-end="1"]');
+        if(end){ st.scrollTop=Math.max(0, end.offsetTop-40); break; }
         const last=[...document.querySelectorAll('#stage.fitw .pg')].filter(d=>d.dataset.cid===cid()).pop();
         if(last) st.scrollTop=Math.max(0, last.offsetTop-st.clientHeight+120);
         await new Promise(r=>setTimeout(r,70));
-        if(document.querySelector('#stage.fitw .fit-div')) break;
       }
-      const div=document.querySelector('#stage.fitw .fit-div');
-      if(div){ const mid=div.offsetTop+div.offsetHeight/2; st.scrollTop=Math.max(0, mid-st.clientHeight*0.55); }
       await new Promise(r=>setTimeout(r,200));
+      const end=document.querySelector('#stage.fitw .pg.fit-end, #stage.fitw .pg[data-end="1"]');
+      if(end) st.scrollTop=Math.max(0, end.offsetTop-20);
+      await new Promise(r=>setTimeout(r,150));
+      const btn=document.getElementById('fitEndNext'), lib=document.getElementById('fitEndLib');
       const stats=window.__cr.fitStats();
-      const first2=div&&div.nextElementSibling;
-      const pre=first2?{cid:first2.dataset.cid,p:+first2.dataset.p,hasCanvas:!!first2.querySelector('canvas:not(.tile)'),hasPh:!!first2.querySelector('img.pg-ph'),loading:first2.classList.contains('loading')}:null;
-      return {div:div&&div.textContent.trim(), chain:stats.chain, title:window.__cr.R.comic&&window.__cr.R.comic.title, pre, nDivs:document.querySelectorAll('#stage.fitw .fit-div').length};
+      const br=btn&&btn.getBoundingClientRect(), lr=lib&&lib.getBoundingClientRect();
+      return {
+        hasEnd:!!end, hasDiv:!!document.querySelector('#stage.fitw .fit-div'),
+        chain:stats.chain, title:window.__cr.R.comic&&window.__cr.R.comic.title,
+        nextLabel:btn&&(btn.innerText||'').trim(), libLabel:lib&&(lib.innerText||'').trim(),
+        nextVis:!!(br&&br.height>8&&br.bottom>0&&br.top<innerHeight),
+        libVis:!!(lr&&lr.height>8&&lr.bottom>0&&lr.top<innerHeight)
+      };
     }""")
-    print('WIDTH NEXT DIVIDER', json.dumps(reached, default=str), flush=True)
-    ok('Width mode appends the next issue in series order, with a slim divider showing its title',
-       reached.get('div') and 'Width Next 02' in reached['div'] and reached.get('nDivs')==1
-       and reached.get('chain') and len(reached['chain'])>=2
-       and reached['chain'][0]['title']=='Width Next 01' and reached['chain'][1]['title']=='Width Next 02',
+    print('WIDTH NEXT END CARD', json.dumps(reached, default=str), flush=True)
+    ok('Width mode does not auto-append the next issue: an end-of-issue choice is shown instead',
+       reached.get('hasEnd') and not reached.get('hasDiv')
+       and reached.get('chain') and len(reached['chain'])==1
+       and reached['chain'][0]['title']=='Width Next 01'
+       and reached.get('nextVis') and 'Continue to #2' in (reached.get('nextLabel') or '')
+       and reached.get('libVis') and 'Back to Library' in (reached.get('libLabel') or ''),
        reached)
-    ok("The next issue's first pages are preloaded (canvas or placeholder, not a black empty box) before you arrive",
-       reached.get('pre') and (reached['pre'].get('hasCanvas') or reached['pre'].get('hasPh')), reached.get('pre'))
 
     pg.screenshot(path=os.path.join(SH,'webkit-v85-width-next-divider.png'))
-    shot=pg.evaluate("""()=>{
+
+    # Choose Continue — then the next issue is chained, with a slim title divider
+    pg.click('#fitEndNext')
+    pg.wait_for_function("document.querySelector('#stage.fitw .fit-div')", timeout=30000)
+    pg.wait_for_timeout(300)
+    after=pg.evaluate("""()=>{
       const div=document.querySelector('#stage.fitw .fit-div');
+      const first2=div&&div.nextElementSibling;
+      const pre=first2?{cid:first2.dataset.cid,p:+first2.dataset.p,hasCanvas:!!first2.querySelector('canvas:not(.tile)'),hasPh:!!first2.querySelector('img.pg-ph'),loading:first2.classList.contains('loading')}:null;
       const r=div&&div.getBoundingClientRect();
-      return {text:div&&div.textContent.trim(), visible:!!(r&&r.bottom>0&&r.top<innerHeight), y:r&&r.y, h:r&&r.height};
+      return {
+        div:div&&div.textContent.trim(), nDivs:document.querySelectorAll('#stage.fitw .fit-div').length,
+        chain:(window.__cr.fitStats().chain||[]), pre,
+        visible:!!(r&&r.bottom>0&&r.top<innerHeight), y:r&&r.y, h:r&&r.height
+      };
     }""")
-    print('WIDTH NEXT SHOT', json.dumps(shot), flush=True)
+    print('WIDTH NEXT DIVIDER', json.dumps(after, default=str), flush=True)
+    ok('After Continue, Width mode appends the next issue in series order, with a slim divider showing its title',
+       after.get('div') and 'Width Next 02' in after['div'] and after.get('nDivs')==1
+       and after.get('chain') and len(after['chain'])>=2
+       and after['chain'][0]['title']=='Width Next 01' and after['chain'][1]['title']=='Width Next 02',
+       after)
+    ok("The next issue's first pages are preloaded (canvas or placeholder, not a black empty box) before you arrive",
+       after.get('pre') and (after['pre'].get('hasCanvas') or after['pre'].get('hasPh')), after.get('pre'))
+    shot=after
+    print('WIDTH NEXT SHOT', json.dumps(shot, default=str), flush=True)
     ok('Width next-issue screenshot shows the divider with the next issue title',
-       shot.get('visible') and shot.get('text') and 'Width Next 02' in shot['text'] and (shot.get('h') or 0)<80, shot)
+       shot.get('visible') and shot.get('div') and 'Width Next 02' in shot['div'] and (shot.get('h') or 0)<80, shot)
 
     crossed=pg.evaluate("""async ()=>{
       const st=document.getElementById('stage');

@@ -21,7 +21,7 @@ An offline comic reader for PDF comics. You import PDFs with the iPad file picke
 - Timeline by release date (metadata / file name / built-in series table / manual)
 - Multi-select with Move to Series… / Remove from Series (manual series survive re-import)
 - Reading lists: named reading orders across series, each with a Home row and progress. The end-of-comic card follows the list when the comic was opened from it.
-- Per-comic right-to-left (manga) mode. The app remembers your last page in each comic, including after a reload.
+- The app remembers your last page in each comic, including after a reload.
 - Performance: pages render at device pixel ratio (capped at 2) and the 2 neighbouring views on each side are pre-rendered. Rendered pages are kept in an LRU bitmap cache with a pixel budget (about 30 MP on iOS), and evicted canvases are zeroed so iPad memory gets released. Since v84 one budget covers every page bitmap (plain page, Inks, and on-screen copies, about 170 MB on iPad); a canvas is only zeroed once nothing shows or holds it. In Width scroll, full-res plains stay for the visible pages and two on each side. PDFs are stored in 4 MB chunks and pdf.js reads them by byte range, so a 200 MB, 220-page PDF never loads into memory all at once.
 - Storage: IndexedDB, plus a `navigator.storage.persist()` request. Settings shows how much storage is used.
 - Offline: a service worker caches the app shell, the vendored pdf.js and worker, and the font.
@@ -65,5 +65,6 @@ python3 test/e2e_v90.py webkit               # v90: icon tabs on the Home shelf,
 python3 test/e2e_v91.py webkit               # v91: Home shelf icons in one vertical column on the left; spines use the freed width; all layouts
 python3 test/e2e_v92.py webkit               # v92: no Home/+ on the Home column; Add Comics in Settings; Home icon on other screens; all layouts
 python3 test/e2e_v93.py webkit               # v93: Home tools inside a pinned book spine; shuffle is green on / white off with no circle; all layouts
+python3 test/e2e_v94.py webkit               # v94: no RTL toggle; always LTR; Width starts on the selected issue only, with an end-of-issue Continue / Library choice
 ```
 See CHANGELOG.md for the history.

@@ -212,7 +212,6 @@
   <div class="rbar top" id="rtop"><div class="rrow">
     <button class="back" id="rBack"><svg class="i" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></svg>Shelf</button>
     <div class="rtitle" id="rTitle"></div>
-    <button class="rbtn" id="rRtl" aria-pressed="false" title="Right-to-left (manga)"><svg class="i" viewBox="0 0 24 24"><path d="M20 7H5m0 0 4-4M5 7l4 4M4 17h15m0 0-4-4m4 4-4 4"/></svg>RTL</button>
     <button class="rbtn" id="rSpread" aria-pressed="false" title="One page at a time" aria-label="One page at a time"><svg class="i" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="1.5"/></svg><span id="rSpreadTxt">1 page</span></button>
     <button class="rbtn" id="rFit" aria-pressed="false" title="Fit width: scroll the whole issue at full width" aria-label="Fit width"><svg class="i" viewBox="0 0 24 24"><rect x="8" y="3" width="8" height="18" rx="1"/><path d="M3 8v8M21 8v8M3 12H1M23 12h-2M3 12l2-2M3 12l2 2M21 12l-2-2M21 12l-2 2"/></svg><span class="w">Width</span></button>
     <button class="rbtn" id="rInks" aria-pressed="false" title="Line art view: crisp black-and-white inks" aria-label="Line art view"><svg class="i" viewBox="0 0 24 24"><path d="M16 3l5 5L9 20H4v-5z"/><path d="M14 5l5 5"/></svg><span class="w">Inks</span></button>
@@ -273,7 +272,7 @@ if('serviceWorker' in navigator && location.protocol!=='file:'){
   // v87: never reload on controllerchange — that restarted the opening grid a second or two in.
   // A waiting worker is asked to take over after the grid, or on the next launch.
   addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=93',{updateViaCache:'none'}).then(async r=>{
+    navigator.serviceWorker.register('sw.js?v=94',{updateViaCache:'none'}).then(async r=>{
       try{ await r.update(); }catch(e){}
       const take=()=>{ if(r.waiting) r.waiting.postMessage('skipWaiting'); };
       const after=()=>{ if(window.__crSplashDone) window.__crSplashDone.then(take); else take(); };

@@ -321,47 +321,7 @@ with sync_playwright() as p:
        json.dumps(m_in))
     pg.evaluate("()=>{ if(window.__cr.inks&&window.__cr.inks.set) window.__cr.inks.set(false); }")
 
-    # ---- RTL landing ----
-    close_reader(pg)
-    set_prefs(pg, 'swipe', False, rtl=True)
-    open_c(pg, 'Turn Spread 01')
-    # apply rtl if store didn't flip the flag on an already-open reader
-    pg.evaluate("()=>{ const r=window.__cr; if(r&&!r.R.rtl){ const b=document.getElementById('rRtl'); if(b) b.click(); } }")
-    pg.wait_for_timeout(200)
-    wait_painted(pg)
-    st=info(pg)
-    target=mid_spread(st)
-    jump_view(pg, target)
-    pg.wait_for_timeout(600)
-    before=info(pg)
-    # In RTL, "forward" in reading order is the other way. go(-1) is a leftward swipe
-    # (visual), dest depends on rtl. Record dest from startFlip without finishing? We'll
-    # start a flip, read fl.t, cancel, then go and compare.
-    dest=pg.evaluate("""()=>{
-      const ok=window.__cr.startFlip(-1);
-      const t=ok&&window.__cr.flip?window.__cr.flip.t:null;
-      const back=document.querySelector('.flipper > .face.back');
-      const page=back&&((back.dataset.p!=null&&back.dataset.p!=='')?+back.dataset.p:(back.querySelector('[data-p]')&&+back.querySelector('[data-p]').dataset.p));
-      const mode=window.__cr.flip&&window.__cr.flip.mode;
-      const vdir=window.__cr.flip&&window.__cr.flip.vdir;
-      window.__cr.cancelFlipNow();
-      return {ok,t,page,mode,vdir,rtl:window.__cr.R.rtl,vi:window.__cr.R.vi};
-    }""")
-    ok('landscape RTL: a leftward swipe starts a 3D flip whose back face is a real destination page',
-       dest.get('ok') and dest.get('t') is not None and dest.get('page') is not None and dest.get('rtl') is True,
-       json.dumps(dest))
-    pg.wait_for_timeout(400)
-    before=info(pg)
-    pg.evaluate("()=>window.__cr.go(-1,620)")
-    try:
-        pg.wait_for_function("()=>!window.__cr.animating && !window.__cr.flip && !document.querySelector('.flip')", timeout=4000)
-    except Exception:
-        pass
-    wait_painted(pg)
-    after=info(pg)
-    ok('landscape RTL: the flip lands on the destination spread predicted by the back face',
-       after['vi']==dest['t'] and dest['page'] in (after.get('pages') or []),
-       json.dumps({'dest':dest,'before':before,'after':after}))
+    # RTL landing retired in cr-v94 (reading direction is always LTR).
 
     # ---- Paper curl still exists as the other style ----
     close_reader(pg)

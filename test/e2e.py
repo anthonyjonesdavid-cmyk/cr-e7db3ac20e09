@@ -300,18 +300,7 @@ with sync_playwright() as p:
     pg.click('#rSpread'); pg.wait_for_timeout(300); wait_render(pg); ok('toggle single page in landscape',state(pg)['len']==1)
     pg.click('#rSpread'); pg.wait_for_timeout(300); wait_render(pg); ok('toggle back to spread',state(pg)['len']==2)
     back(pg)
-    # ---- RTL ----
-    open_comic(pg,'Starlight Ronin v01')
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(300); pg.evaluate('__cr.jumpTo(5)'); wait_render(pg)
-    vis=pg.evaluate("[...document.querySelectorAll('.view .pg')].map(e=>+e.dataset.p)"); ok('RTL spread: lower page on the right',vis==[6,5],json.dumps(vis))
-    pg.evaluate('__cr.toggleUI(false)'); pg.wait_for_timeout(250)
-    x0,y0,W,H=geo(pg); x=x0+W*0.4; y=y0+H*0.45
-    r=pg.evaluate(GEST,{'x':x,'y':y,'pts':[[5,0,15],[10,0,15],[15,0,15],[20,0,15]],'hold':0,'noup':False}); ok('RTL: flick right goes forward',r['first']==7,json.dumps(r))
-    r=pg.evaluate(GEST,{'x':x,'y':y,'pts':[[-5,0,15],[-10,0,15],[-15,0,15],[-20,0,15]],'hold':0,'noup':False}); ok('RTL: flick left goes back',r['first']==5,json.dumps(r))
-    pg.set_viewport_size({'width':820,'height':1180}); pg.wait_for_timeout(500); wait_render(pg)
-    r=pg.evaluate(GEST,{'x':300,'y':500,'pts':[[5,0,15],[10,0,15],[15,0,15],[20,0,15]],'hold':0,'noup':False}); s=state(pg); ok('RTL single page: flick right goes forward',s['first']==6 and s['rtl'],json.dumps(r))
-    r=pg.evaluate(GEST,{'x':200,'y':500,'pts':[[41*i,0,30] for i in range(1,8)],'hold':0,'noup':True}); pg.wait_for_timeout(120); shot(pg,'19-rtl-portrait-mid-turn'); pg.evaluate(UP,[500,500]); pg.wait_for_timeout(900)
-    back(pg)
+    # RTL spread / flick cases retired in cr-v94 (reading direction is always LTR).
     # ---- FOLD IN THE MIDDLE: wide two-page scans hinge at the centre of the sheet ----
     FOLDINFO="""(()=>{const f=__cr.flip, fl=document.querySelector('.flip .flipper'), st=document.querySelector('#stage').getBoundingClientRect(), v=document.querySelector('.view .pg').getBoundingClientRect();
       return {mode:f&&f.mode,p:f&&f.p,origin:fl&&fl.style.transformOrigin,hinge:fl&&(fl.style.transformOrigin.startsWith('0')?parseFloat(fl.style.left):parseFloat(fl.style.left)+parseFloat(fl.style.width))+st.left,
@@ -350,11 +339,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width':1180,'height':820}); pg.wait_for_timeout(600); wait_render(pg); pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(900)
     pg.set_viewport_size({'width':820,'height':1180}); pg.wait_for_timeout(600); wait_render(pg); b3=pg.evaluate(HS)
     ok('turn in landscape then rotate: next sheet opens at its first half',(b3['s'],b3['h'])==(5,'L'),json.dumps(b3))
-    # RTL: right half first
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(400); pg.evaluate('__cr.toggleUI(false)'); r1=pg.evaluate(HS)
-    pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(900); r2=pg.evaluate(HS)
-    ok('RTL half pages: same half kept on toggle; next sheet starts with its right half',(r1['s'],r1['h'])==(5,'L') and (r2['s'],r2['h'])==(6,'R') and pg.evaluate('[__cr.R.vh[1],__cr.R.vh[2]]')==['R','L'],json.dumps([r1,r2]))
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(400); pg.evaluate('__cr.toggleUI(false)')
+    # RTL half-page order retired in cr-v94 (reading direction is always LTR).
     pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(900); keep=pg.evaluate(HS); back(pg); pg.wait_for_timeout(300)
     open_comic(pg,'Twin Moon 01'); pg.wait_for_timeout(400); ro=pg.evaluate(HS)
     ok('reopening resumes the same half',(ro['s'],ro['h'])==(keep['s'],keep['h']),json.dumps([keep,ro])); back(pg)
@@ -389,13 +374,8 @@ with sync_playwright() as p:
     ok('mid-fold (landscape): hinge at the centre of the wide page',fi['mode']=='fold' and abs(fi['hinge']-fi['center'])<=1.5 and 0.15<fi['p']<0.95,json.dumps(fi))
     pg.evaluate(UP,[x0+W*0.3,y0+H*0.5]); pg.wait_for_timeout(900); ok('landscape fold completes',state(pg)['first']==b4+1)
     flicks(pg,'fold landscape')
-    # RTL: hinge mirrored (left half lifts going forward = swipe right)
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(300); pg.evaluate('__cr.toggleUI(false)'); pg.wait_for_timeout(250)
-    b4=state(pg)['first']; r=pg.evaluate(GEST,{'x':x0+W*0.2,'y':y0+H*0.5,'pts':[[W*0.04*i,0,30] for i in range(1,8)],'hold':0,'noup':True}); pg.wait_for_timeout(150)
-    fi=pg.evaluate(FOLDINFO); shot(pg,'42-fold-mid-rtl')
-    ok('RTL fold: left half lifts (hinge mirrored) going forward',fi['mode']=='fold' and fi['origin'].startswith('100%') and abs(fi['hinge']-fi['center'])<=1.5 and f"{b4}L*" in fi['halves'],json.dumps(fi))
-    pg.evaluate(UP,[x0+W*0.8,y0+H*0.5]); pg.wait_for_timeout(900); ok('RTL fold goes forward',state(pg)['first']==b4+1)
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(300); back(pg)
+    # RTL fold hinge retired in cr-v94 (reading direction is always LTR).
+    back(pg)
     # standard comics are untouched; Edit sheet override
     open_comic(pg,'Nightfall 03'); ok('portrait-page comic: Auto -> Standard turn',pg.evaluate('__cr.R.fold')==False and state(pg)['spread'],json.dumps(state(pg)))
     x0,y0,W,H=geo(pg); r=pg.evaluate(GEST,{'x':x0+W*0.85,'y':y0+H*0.5,'pts':[[-W*0.06*i,0,30] for i in range(1,8)],'hold':0,'noup':True}); pg.wait_for_timeout(120)
@@ -850,15 +830,13 @@ with sync_playwright() as p:
     back(pg); pg.evaluate("__cr.comics.find(x=>x.title==='Midnight Run 01').page=12"); open_comic(pg,'Midnight Run 01')
     ok('resume: a saved position on a skipped page opens at the next visible page',state(pg)['first']==13,json.dumps(state(pg)))
     back(pg)
-    # landscape 2-up spreads + RTL + card
+    # landscape 2-up spreads + card (RTL case retired in cr-v94)
     pg.set_viewport_size({'width':1180,'height':823}); pg.wait_for_timeout(300); open_comic(pg,'Midnight Run 01'); v=vp()
     ok('landscape 2-up: spreads pair around the skipped pages',v['spread'] and v['views'][:-1]==[[0],[1,2],[3,4],[5,6],[7,8],[9,10],[11,13],[15]],json.dumps(v['views']))
     pg.evaluate('__cr.jumpTo(11)'); wait_render(pg); pg.wait_for_timeout(300); t1=vp()['txt']; pg.keyboard.press('ArrowRight'); pg.wait_for_timeout(1100); wait_render(pg); v=vp()
     ok('landscape: counter 12–13 / 14, then the last page + next-issue card',t1=='12–13 / 14' and v['views'][v['vi']]==[15] and v['next']=='Midnight Run 02' and v['txt']=='14 / 14',json.dumps([t1,v['vi'],v['txt'],v['next']]))
     shot(pg,'62-skip-black-landscape-card')
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(400); pg.evaluate('__cr.toggleUI(false)'); pg.evaluate('__cr.jumpTo(9)'); wait_render(pg); pg.keyboard.press('ArrowLeft'); pg.wait_for_timeout(1100); v=vp()
-    ok('RTL: same pairs without black pages; turning goes 10–11 -> 12+14',v['views'][v['vi']]==[11,13] and flat(v)==[p for p in range(16) if p not in (12,14)],json.dumps([v['vi'],v['views']]))
-    pg.evaluate('__cr.toggleUI(true)'); pg.click('#rRtl'); pg.wait_for_timeout(400); pg.evaluate('__cr.toggleUI(false)'); back(pg)
+    back(pg)
     # fold comic: landscape full sheets + portrait half pages
     open_comic(pg,'Midnight Fold 01'); v=vp()
     ok('fold comic (landscape): black sheet 6 left out, 7 sheets',not v['half'] and v['views'][:-1]==[[0],[1],[2],[3],[4],[6],[7]] and v['txt']=='1 / 7',json.dumps(v))

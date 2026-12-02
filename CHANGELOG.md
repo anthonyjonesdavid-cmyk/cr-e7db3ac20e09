@@ -1,5 +1,12 @@
 # Comic Shelf: change log
 
+## cr-v94 — 2026-12-02
+
+- **The RTL reading-direction toggle is gone.** The reader top bar no longer has the ⇄ RTL button — only **1 page** and **Width** remain, laid out next to each other with no leftover gap. The Right-to-left (manga) checkbox is also gone from the Edit comic sheet, and there is no RTL option in Settings. Reading is always left-to-right. If a comic or series previously had RTL saved, that flag is ignored so nobody gets stuck with reversed pages.
+- **Width (vertical scroll) no longer chains earlier issues above the one you opened,** and it no longer appends the next issue on its own. That auto-prepend was also the root of a jump: restoring scroll after a previous issue was inserted at the top could land you several issues earlier in the series. The reader starts only on the issue you selected (saved position inside that issue still works). At the end of an issue a choice card shows the next issue’s cover and a **Continue to #N** button, plus **Back to Library**. After you choose Continue, you can keep scrolling into that next issue.
+- New suite `test/e2e_v94.py`.
+
+
 ## cr-v93 — 2026-12-02
 
 - **Home’s tools live inside a book on the shelf.** The gear, Library, Timeline, Recently Added, and Shuffle icons sit inside a pinned first spine at the left of the volume shelf — same height, rounded edges, cylindrical shading, and thin silver bands near the top and bottom as the series books next to it, wide enough for the icons and close to a normal spine. The icons are white and evenly spaced between the bands. The tool spine stays put while the series spines scroll beside it; it is not tappable as a series (only the icons are, at least 36px). On a short shelf the icons and spacing shrink so all five fit between the bands without clipping.
