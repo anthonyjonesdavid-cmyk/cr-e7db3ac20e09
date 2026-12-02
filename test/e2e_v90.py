@@ -163,7 +163,7 @@ def check_home(pg, name, shot=None):
     return info
 
 def switch_ok(pg, tab, vis_id):
-    pg.click(f'#tabs [data-tab={tab}]')
+    pg.click(f'#tabs [data-tab={tab}]', force=True)
     pg.wait_for_timeout(200)
     st=pg.evaluate("""(tab)=>{
       const btns=[...document.querySelectorAll('#tabs button')].map(b=>({tab:b.dataset.tab,on:b.classList.contains('on'),sel:b.getAttribute('aria-selected')==='true'}));

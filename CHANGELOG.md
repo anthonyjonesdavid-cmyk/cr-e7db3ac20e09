@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v93 — 2026-12-02
+
+- **Home’s tools live inside a book on the shelf.** The gear, Library, Timeline, Recently Added, and Shuffle icons sit inside a pinned first spine at the left of the volume shelf — same height, rounded edges, cylindrical shading, and thin silver bands near the top and bottom as the series books next to it, wide enough for the icons and close to a normal spine. The icons are white and evenly spaced between the bands. The tool spine stays put while the series spines scroll beside it; it is not tappable as a series (only the icons are, at least 36px). On a short shelf the icons and spacing shrink so all five fit between the bands without clipping.
+- **Shuffle no longer uses a white circle.** The icon is plain: iOS green (#34C759) when shuffle is on and white when it is off, on Home and anywhere else the control appears. There is no active-tab highlight on Home (there is no Home icon there). The carousel size, the v83 fly-off, foil shine, the v81/v87 flicker fixes, and Add Comics in Settings are unchanged.
+- New suite `test/e2e_v93.py`.
+
 ## cr-v92 — 2026-12-01
 
 - **Home’s shelf column no longer has a Home button, and adding comics lives in Settings.** The Home column is now gear, Library, Timeline, Recently Added, and Shuffle, still stacked on the left with a little space between the tab group and Shuffle. The Home icon stays on Library, Timeline, Recently Added, and series pages so you can get back. The + import button is gone from the shelf and from those other screens’ top rows (Library’s Select is unchanged). Settings has a clear **Add Comics** button at the top that opens the same import menu as the old + (From Google Drive, Import Entire Drive Folder, From Files). If the library is empty, the empty state also has an Add Comics button that opens that same menu. The active-tab highlight, carousel size, v83 fly-off, foil shine, and the v81/v87 flicker fixes are unchanged.

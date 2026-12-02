@@ -98,14 +98,28 @@ function renderShelf(){ renderHome(); renderLibrary(); if(ui.tab==='recent') ren
 function parkShelfChrome(){ const bar=document.querySelector('.topbar'); if(!bar) return; const shelf=$('#shelf'), home=$('#home'), rack=$('#rack');
   if(bar.parentElement!==shelf){ if(rack&&rack.nextSibling) shelf.insertBefore(bar, rack.nextSibling); else if(home) shelf.insertBefore(bar, home); else shelf.appendChild(bar); }
   document.querySelectorAll('.volshelf.with-tools').forEach(el=>el.classList.remove('with-tools')); }
+function ensureToolSpine(vs){ let sp=vs.querySelector('.spine.sp-tools');
+  if(!sp){ sp=document.createElement('div'); sp.className='spine sp-tools'; sp.id='toolSpine';
+    sp.setAttribute('role','toolbar'); sp.setAttribute('aria-label','Home tools');
+    sp.innerHTML='<span class="sp-rule" aria-hidden="true"></span><span class="sp-rule sp-rb" aria-hidden="true"></span>';
+    vs.insertBefore(sp, vs.firstChild); }
+  return sp; }
+function fitToolSpine(){ const sp=document.querySelector('#homeScroll .spine.sp-tools'); const other=document.querySelector('#homeScroll .vs-s > .spine');
+  if(!sp||!other||!sp.parentElement) return;
+  const r=other.getBoundingClientRect(), host=sp.parentElement.getBoundingClientRect();
+  if(r.height<8) return;
+  const bb=parseFloat(getComputedStyle(sp.parentElement).borderBottomWidth)||0;
+  sp.style.height=Math.round(r.height)+'px';
+  sp.style.bottom=Math.max(0,Math.round(host.bottom-r.bottom-bb))+'px'; }
 function dockShelfChrome(){ const bar=document.querySelector('.topbar'); if(!bar) return;
   if(ui.tab==='home'){ const vs=document.querySelector('#homeScroll .volshelf'), hs=$('#homeScroll');
-    if(vs){ if(bar.parentElement!==vs) vs.insertBefore(bar, vs.firstChild); vs.classList.add('with-tools'); }
+    if(vs){ const sp=ensureToolSpine(vs); if(bar.parentElement!==sp){ const last=sp.querySelector('.sp-rule.sp-rb'); if(last) sp.insertBefore(bar,last); else sp.appendChild(bar); }
+      vs.classList.add('with-tools'); fitToolSpine(); }
     else if(hs){ if(bar.parentElement!==hs) hs.insertBefore(bar, hs.firstChild); }
     else parkShelfChrome(); }
   else parkShelfChrome(); }
-function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); $('#shelf').classList.toggle('hometab',t==='home'); if(typeof syncShufBtn==='function') syncShufBtn(); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); }); dockShelfChrome();
-  $('#home').classList.toggle('hidden',t!=='home'); $('#library').classList.toggle('hidden',t!=='library'); const wasTL=TL.on; TL.on=t==='timeline'; $('#timeline').classList.toggle('hidden',!TL.on); if(TL.on&&!wasTL){ TL.pin=null; renderTimeline(); } $('#recent').classList.toggle('hidden',t!=='recent'); if(t!=='timeline'&&typeof BIN!=='undefined'&&BIN.on) closeBin(); if(typeof Rain!=='undefined') Rain.sync(false); if(t==='recent') renderRecent(); scopeUI(); if(t==='home') CF.size(); else if(t==='library') SCF.size(); }
+function setTab(t){ if(t!==ui.tab&&SEL.on) exitSel(); ui.tab=t; $('#shelf').classList.toggle('libtab',t==='library'); $('#shelf').classList.toggle('hometab',t==='home'); if(typeof syncShufBtn==='function') syncShufBtn(); document.querySelectorAll('#tabs button').forEach(b=>{ b.classList.toggle('on',b.dataset.tab===t); b.setAttribute('aria-selected',b.dataset.tab===t); });
+  $('#home').classList.toggle('hidden',t!=='home'); $('#library').classList.toggle('hidden',t!=='library'); const wasTL=TL.on; TL.on=t==='timeline'; $('#timeline').classList.toggle('hidden',!TL.on); if(TL.on&&!wasTL){ TL.pin=null; renderTimeline(); } $('#recent').classList.toggle('hidden',t!=='recent'); if(t!=='timeline'&&typeof BIN!=='undefined'&&BIN.on) closeBin(); if(typeof Rain!=='undefined') Rain.sync(false); if(t==='recent') renderRecent(); scopeUI(); dockShelfChrome(); if(t==='home') CF.size(); else if(t==='library') SCF.size(); }
 // series page = Library scoped to one series: just carousel + grid, a back chevron replaces the gear
 function scopeUI(){ $('#shelf').classList.toggle('scoped',ui.tab==='library'&&(ui.series!=null||!!ui.queue)); }
 function unscope(){ ui.series=null; ui.queue=null; renderLibrary(); $('#libScroll').scrollTop=0; }
@@ -335,16 +349,16 @@ function volShelfHTML(groups){ if(!comics.length) return '';
       <span class="sp-rule" aria-hidden="true"></span><span class="sp-t">${esc(label)}</span><span class="sp-rule sp-rb" aria-hidden="true"></span></button>`; };
   const ql=queues.slice().sort((a,b)=>a.created-b.created).filter(q=>queueComics(q).length).map(q=>extra(q.name,`data-q="${q.id}" data-kind="queue"`,queueComics(q),'q'+q.id)).join('');
   const misc=comics.filter(c=>!(c.series||'').trim()); const mx=misc.length?extra('Misc','data-series="" data-misc="1"',misc.sort(byTitle),'misc'):'';
-  return `<section class="volshelf" aria-label="Shelf of volumes"><div class="vs-s">${books}${ql}${mx}</div></section>`; }
+  return `<section class="volshelf" aria-label="Shelf of volumes"><div class="spine sp-tools" id="toolSpine" role="toolbar" aria-label="Home tools" style="--sb:#141416;--sa:#d0d2d8;--sh:0px;--sw:52px"><span class="sp-rule" aria-hidden="true"></span><span class="sp-rule sp-rb" aria-hidden="true"></span></div><div class="vs-s">${books}${ql}${mx}</div></section>`; }
 // long titles shrink to fit the spine (down to 11px) before ellipsis
 function fitSpines(){ document.querySelectorAll('#homeScroll .spine .sp-t').forEach(t=>{ t.style.fontSize=''; const have=t.getBoundingClientRect().height; t.style.maxInlineSize='none'; const need=t.getBoundingClientRect().height; t.style.maxInlineSize=''; if(need<=have+1) return;
   const fs=parseFloat(getComputedStyle(t).fontSize); t.style.fontSize=Math.max(11,Math.floor(fs*have/need*.97*10)/10)+'px'; }); }
-function layoutHome(){ try{ fitSpines(); }catch(e){} try{ if(typeof CF!=='undefined'&&CF.size) CF.size(); }catch(e){} }
+function layoutHome(){ try{ fitSpines(); }catch(e){} try{ fitToolSpine(); }catch(e){} try{ if(typeof CF!=='undefined'&&CF.size) CF.size(); }catch(e){} }
 window.__crLayoutHome=layoutHome;
 // per volume, once (when Home first shows it), cached on the first issue's record in IndexedDB: dominant + accent colour
 let spineBusy=false;
 async function sampleSpines(){ if(spineBusy) return; spineBusy=true;
-  try{ for(const el of [...document.querySelectorAll('#homeScroll .spine')]){ const c=comics.find(x=>x.id===el.dataset.cid); if(!c||!c.cover||(c.spineV===SPINE_V&&c.spineK===spineKey(c))) continue;
+  try{ for(const el of [...document.querySelectorAll('#homeScroll .spine:not(.sp-tools)')]){ const c=comics.find(x=>x.id===el.dataset.cid); if(!c||!c.cover||(c.spineV===SPINE_V&&c.spineK===spineKey(c))) continue;
       let r=null; try{ r=await spineSample(c.cover instanceof Blob?c.cover:new Blob([c.cover],{type:'image/jpeg'})); }catch(e){ console.warn('spine sample',e); }
       c.spineC=r?r.dom:'#3a3a40'; c.spineB=bodyOf(c.spineC); c.spineAcc=liftAccent(r&&r.acc||'#a0a0a8',c.spineB); delete c.spineArt; delete c.spineCrop; c.spineV=SPINE_V; c.spineK=spineKey(c);
       await dbPut(c).catch(()=>{});
@@ -360,7 +374,7 @@ function colorStats(d){ const bins=new Map(), acc=new Map();
 async function spineSample(blob){ const bm=await createImageBitmap(blob), W=48, H=Math.max(24,Math.round(48*bm.height/bm.width));
   const cv=document.createElement('canvas'); cv.width=W; cv.height=H; const x=cv.getContext('2d',{willReadFrequently:true}); x.drawImage(bm,0,0,W,H); bm.close&&bm.close();
   const st=colorStats(x.getImageData(0,0,W,H).data); freeCanvas(cv); return {...st,acc:st.acc||st.dom}; }
-function pullSpine(el){ if(el.classList.contains('out')) return; const go=()=>el.dataset.q?seeAll('queue',null,el.dataset.q):seeAll('series',el.dataset.series);
+function pullSpine(el){ if(!el||el.classList.contains('sp-tools')||el.classList.contains('out')) return; const go=()=>el.dataset.q?seeAll('queue',null,el.dataset.q):seeAll('series',el.dataset.series);
   if(reduced()){ go(); return; } el.classList.add('out'); setTimeout(()=>{ go(); el.classList.remove('out'); },PULL_MS); }
 const PULL_MS=220;   // v35: book slides up and tips toward the viewer, then the volume opens (never > 250ms)
 

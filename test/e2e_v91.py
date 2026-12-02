@@ -87,7 +87,7 @@ INFO='''()=>{
   const bar=document.querySelector('.topbar');
   const cf=document.getElementById('cf');
   const hero=document.querySelector('#homeScroll .hero');
-  const spines=[...document.querySelectorAll('#homeScroll .spine')].map(box).filter(Boolean);
+  const spines=[...document.querySelectorAll('#homeScroll .spine:not(.sp-tools)')].map(box).filter(Boolean);
   const visibleSpines=spines.filter(s=>s.r>0 && s.l<innerWidth && s.b>0 && s.t<innerHeight);
   const overlap=[];
   for(const ic of icons){
