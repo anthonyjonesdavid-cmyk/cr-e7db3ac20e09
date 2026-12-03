@@ -620,6 +620,24 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #homeScroll.norows>.rows>.cont{--rw:clamp(112px,calc((100vh - 820px)*.42 + 112px),230px)}
 .scoph{padding:10px var(--padx) 4px}.scoph h2{margin:0;font-size:22px;font-weight:700}.scoph small{color:var(--mut);font-size:13px}
 
+/* v97: series page Edit Order + reading-list spines with first-cover art */
+.serbar{display:flex;align-items:center;gap:10px;padding:8px var(--padx) 6px;min-height:48px}
+.serbar h2{flex:1;margin:0;min-width:0;font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.serbar #ordBtn,.serbar .pillbtn{flex:none;height:40px;min-height:40px;min-width:40px;padding:0 14px;font-size:15px;font-weight:600}
+#shelf.selecting .serbar #ordBtn{visibility:hidden}
+.ordm .arr .ah{width:40px;height:44px}
+.ordm .arr .ab{width:40px;height:40px;min-width:40px;min-height:40px;border-radius:20px}
+.ordm .mf .btn,#eoReset,#eoDone{min-height:40px;min-width:40px}
+.spine.sp-q.has-art{background-image:none}
+.spine.sp-q .sp-art{position:absolute;inset:0;z-index:0;pointer-events:none;writing-mode:horizontal-tb}
+.spine.sp-q .sp-art img{width:100%;height:100%;object-fit:cover;object-position:50% 18%;pointer-events:none}
+.spine.sp-q.has-art::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
+  background-image:linear-gradient(90deg,rgba(0,0,0,.62) 0%,rgba(0,0,0,.28) 9%,rgba(255,255,255,.07) 32%,rgba(255,255,255,.11) 50%,rgba(255,255,255,.07) 68%,rgba(0,0,0,.28) 91%,rgba(0,0,0,.62) 100%),linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,0) 28%,rgba(0,0,0,.28))}
+.spine.sp-q .sp-rule,.spine.sp-q .sp-t{z-index:2}
+.spine.sp-q .sp-t{position:relative}
+@media (max-width:600px){.serbar h2{font-size:17px}.serbar #ordBtn{padding:0 12px;font-size:14px}}
+
+
 /* v45 also on sale (grid page) */
 .salenote{color:var(--mut);font-size:13px;margin:10px 0 0;line-height:1.35}
 .salegrid{margin-top:12px}

@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v97 — 2026-12-03
+
+- **Edit Order.** A series page has a visible Edit Order button (no long-press). The edit screen lists every issue with a 40×44 drag handle and 40×40 up/down arrows so annuals and specials can be put in the right place. Done saves a per-series custom order; Reset to automatic (inside that screen) clears it. That order drives the series page grid and carousel, Home series rows, Continue Reading’s next-issue, next/previous issue, and the Width end-of-issue Continue card. New issues not in a saved order append in automatic (file-name) order. Renaming or merging a series carries a saved order along.
+- **Reading lists as books.** Each reading list has its own spine on the Home volume shelf, after the series spines and after the pinned tools spine, in the same shape, shading, and bands as a series book, with art from the list’s first cover. Tapping it opens the list. Deleting the list removes the spine. Arrange/hide still applies to Home category rows when that toggle is on; the shelf itself is unchanged otherwise.
+- New suite `test/e2e_v97.py`.
+
 ## cr-v96 — 2026-12-02
 
 - **Width mode: swipe from the left edge to go Home.** A left-edge swipe (starting within about 24px of the left side, then a mostly horizontal drag to the right past a threshold, or a quick flick) exits the reader back to the Home screen — the same place the **Shelf** button takes you, with an interactive iOS-style slide that follows your finger. Releasing early cancels and the page snaps back. Vertical scrolling, a horizontal drag that starts mid-screen, pinch zoom, and iPad system gestures are left alone. Your place in the issue is saved on the way out.

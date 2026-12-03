@@ -1608,10 +1608,10 @@ $('#pgrid').addEventListener('click',e=>{ const b=e.target.closest('button[data-
 const activeQueue=()=>R.queue?queues.find(q=>q.id===R.queue)||null:null;
 function nextIssue(c){ const q=activeQueue();
   if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(const id of q.items.slice(k+1)){ const n=comics.find(x=>x.id===id); if(n) return n; } return null; }   // reading list order wins
-  const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>=0&&k<L.length-1?L[k+1]:null; }
+  const s=(c&&c.series||'').trim(); if(!s) return null; const L=seriesIssues(s); const k=L.findIndex(x=>x.id===c.id); return k>=0&&k<L.length-1?L[k+1]:null; }
 function prevIssue(c){ const q=activeQueue();
   if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(let i=k-1;i>=0;i--){ const n=comics.find(x=>x.id===q.items[i]); if(n) return n; } return null; }
-  const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>0?L[k-1]:null; }
+  const s=(c&&c.series||'').trim(); if(!s) return null; const L=seriesIssues(s); const k=L.findIndex(x=>x.id===c.id); return k>0?L[k-1]:null; }
 const nextImgs=new Map();
 async function nextCover(n,mw,mh){ const key=`${n.id}|${mw}|${mh}`; if(nextImgs.has(key)) return nextImgs.get(key);
   const doc=await openPdf(new IDBSource(n.id,n.size)); try{ const page=await doc.getPage(1), vp=page.getViewport({scale:1}), cr=n.coverCrop||{x:0,y:0,w:1,h:1};

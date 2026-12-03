@@ -668,6 +668,24 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 #homeScroll.norows>.rows>.cont{--rw:clamp(112px,calc((100vh - 820px)*.42 + 112px),230px)}
 .scoph{padding:10px var(--padx) 4px}.scoph h2{margin:0;font-size:22px;font-weight:700}.scoph small{color:var(--mut);font-size:13px}
 
+/* v97: series page Edit Order + reading-list spines with first-cover art */
+.serbar{display:flex;align-items:center;gap:10px;padding:8px var(--padx) 6px;min-height:48px}
+.serbar h2{flex:1;margin:0;min-width:0;font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.serbar #ordBtn,.serbar .pillbtn{flex:none;height:40px;min-height:40px;min-width:40px;padding:0 14px;font-size:15px;font-weight:600}
+#shelf.selecting .serbar #ordBtn{visibility:hidden}
+.ordm .arr .ah{width:40px;height:44px}
+.ordm .arr .ab{width:40px;height:40px;min-width:40px;min-height:40px;border-radius:20px}
+.ordm .mf .btn,#eoReset,#eoDone{min-height:40px;min-width:40px}
+.spine.sp-q.has-art{background-image:none}
+.spine.sp-q .sp-art{position:absolute;inset:0;z-index:0;pointer-events:none;writing-mode:horizontal-tb}
+.spine.sp-q .sp-art img{width:100%;height:100%;object-fit:cover;object-position:50% 18%;pointer-events:none}
+.spine.sp-q.has-art::after{content:"";position:absolute;inset:0;z-index:1;pointer-events:none;border-radius:inherit;
+  background-image:linear-gradient(90deg,rgba(0,0,0,.62) 0%,rgba(0,0,0,.28) 9%,rgba(255,255,255,.07) 32%,rgba(255,255,255,.11) 50%,rgba(255,255,255,.07) 68%,rgba(0,0,0,.28) 91%,rgba(0,0,0,.62) 100%),linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,0) 28%,rgba(0,0,0,.28))}
+.spine.sp-q .sp-rule,.spine.sp-q .sp-t{z-index:2}
+.spine.sp-q .sp-t{position:relative}
+@media (max-width:600px){.serbar h2{font-size:17px}.serbar #ordBtn{padding:0 12px;font-size:14px}}
+
+
 /* v45 also on sale (grid page) */
 .salenote{color:var(--mut);font-size:13px;margin:10px 0 0;line-height:1.35}
 .salegrid{margin-top:12px}
@@ -1177,7 +1195,7 @@ if('serviceWorker' in navigator && location.protocol!=='file:'){
   // v87: never reload on controllerchange — that restarted the opening grid a second or two in.
   // A waiting worker is asked to take over after the grid, or on the next launch.
   addEventListener('load',()=>{
-    navigator.serviceWorker.register('sw.js?v=96',{updateViaCache:'none'}).then(async r=>{
+    navigator.serviceWorker.register('sw.js?v=97',{updateViaCache:'none'}).then(async r=>{
       try{ await r.update(); }catch(e){}
       const take=()=>{ if(r.waiting) r.waiting.postMessage('skipWaiting'); };
       const after=()=>{ if(window.__crSplashDone) window.__crSplashDone.then(take); else take(); };
@@ -1588,6 +1606,27 @@ const byTitle=(a,b)=>a.title.localeCompare(b.title,undefined,{numeric:true,sensi
 function issueNo(t){ const s=String(t||''); let m=s.match(/#\s*(\d+(?:\.\d+)?)/); if(m) return parseFloat(m[1]);
   m=s.replace(/[([].*?[)\]]/g,' ').match(/(\d+(?:\.\d+)?)(?!.*\d)/); return m?parseFloat(m[1]):Infinity; }
 const byIssue=(a,b)=>{ const x=issueNo(a.title), y=issueNo(b.title); return x!==y? (x===Infinity?1:y===Infinity?-1:x-y) : byTitle(a,b); };
+// v97: optional per-series custom issue order (annuals / specials that file-name sort misplaces)
+const seriesOrdMap=()=>store.get('seriesOrd',{})||{};
+function setSeriesOrd(s,ids){ const m=seriesOrdMap(); if(!ids||!ids.length) delete m[s]; else m[s]=ids.slice(); store.set('seriesOrd',m); }
+function seriesAuto(s){ return comics.filter(c=>(c.series||'')===s).sort(byIssue); }
+function seriesIssues(s){
+  const auto=seriesAuto(s), saved=seriesOrdMap()[s];
+  if(!Array.isArray(saved)||!saved.length) return auto;
+  const by=new Map(auto.map(c=>[c.id,c])), out=[], seen=new Set();
+  for(const id of saved){ const c=by.get(id); if(c){ out.push(c); seen.add(id); } }
+  for(const c of auto) if(!seen.has(c.id)) out.push(c);
+  return out; }
+function ordersEqual(a,b){ return a.length===b.length&&a.every((c,i)=>c.id===b[i].id); }
+function carrySeriesOrd(from,to){
+  const m=seriesOrdMap(), names=[to,...from.filter(f=>f!==to)];
+  const had=names.some(s=>Array.isArray(m[s])&&m[s].length);
+  const idsFor=s=>Array.isArray(m[s])&&m[s].length?m[s]:seriesAuto(s).map(c=>c.id);
+  const seen=new Set(), out=[];
+  for(const n of names){ for(const id of idsFor(n)){ if(!seen.has(id)){ seen.add(id); out.push(id); } } }
+  for(const s of from) delete m[s];
+  if(had) m[to]=out; else delete m[to];
+  store.set('seriesOrd',m); }
 function seriesGuess(t){ const s=t.replace(/[([].*?[)\]]/g,' ').replace(/\s+/g,' ').trim();
   const m=s.match(/^(.*?)[\s,_-]*(?:#|no\.?\s*|issue\s*|vol(?:ume)?\.?\s*|v|ch(?:apter)?\.?\s*|book\s*)?(\d{1,4})(?:\s*of\s*\d+)?$/i);
   return m&&m[1].trim().length>=2&&/[a-z]/i.test(m[1])? m[1].replace(/[\s,_#-]+$/,'').trim() : ''; }
@@ -1695,7 +1734,7 @@ function contList(){ const H=contHid(), hidden=c=>H[c.id]!=null&&(c.lastRead||0)
   const cand=[]; comics.filter(inProg).forEach(c=>cand.push({c,t:c.lastRead||0}));
   const by=new Map(); comics.forEach(c=>{ const s=(c.series||'').trim(); if(s){ if(!by.has(s)) by.set(s,[]); by.get(s).push(c); } });
   for(const L of by.values()){ const cur=L.filter(c=>c.lastRead).sort((a,b)=>b.lastRead-a.lastRead)[0]; if(!cur||!isDone(cur)) continue;
-    const ord=L.slice().sort(byIssue), nx=ord.slice(ord.indexOf(cur)+1).find(isUnread); if(nx) cand.push({c:nx,t:cur.lastRead,next:true}); }
+    const ord=seriesIssues((cur.series||'').trim()), nx=ord.slice(ord.indexOf(cur)+1).find(isUnread); if(nx) cand.push({c:nx,t:cur.lastRead,next:true}); }
   contPins().forEach(id=>{ const c=comics.find(x=>x.id===id); seen.add(id); out.push({c,pin:true}); });
   cand.sort((a,b)=>b.t-a.t).forEach(x=>{ if(!seen.has(x.c.id)&&!hidden(x.c)){ seen.add(x.c.id); out.push(x); } }); return out; }
 const pageOf=c=>{ const sk=skipList(c), n=Math.max(1,(c.pages||1)-sk.length), p=(c.page||0)+1-sk.filter(q=>q<(c.page||0)).length; return [Math.min(Math.max(1,p),n),n]; };
@@ -1715,7 +1754,7 @@ function queueRowHTML(q){ const L=queueComics(q), st=queueStat(q);
 async function saveQueue(q){ q.updated=Date.now(); if(!queues.includes(q)) queues.push(q); await qPut(q); }
 async function newQueue(name,items=[]){ const q={id:uid(),name:name.trim().slice(0,80)||'Reading List',items:[...items],created:Date.now(),updated:Date.now()}; await saveQueue(q); return q; }
 async function deleteQueue(q){ if(!await confirmBox('Delete Reading List?',`“${q.name}” will be removed. The comics in it stay in your library.`)) return false;
-  await qDel(q.id); queues=queues.filter(x=>x!==q); if(R&&R.queue===q.id) R.queue=null; renderShelf(); toast('Reading list deleted'); return true; }
+  await qDel(q.id); queues=queues.filter(x=>x!==q); if(R&&R.queue===q.id) R.queue=null; if(ui.queue===q.id) ui.queue=null; renderShelf(); toast('Reading list deleted'); return true; }
 function queueMenu(anchor,qid){ const q=queues.find(x=>x.id===qid); if(!q) return;
   openMenu(anchor,[{label:'Edit Reading List…',icon:IC.edit,id:'qmEdit',run:()=>editQueue(qid)},{label:'Arrange Categories…',icon:IC.arrange,run:()=>arrangeRows()},{label:'Delete Reading List',icon:IC.trash,id:'qmDelete',run:()=>deleteQueue(q)}]); }
 // add one comic to reading lists: tick lists, or name a new one
@@ -1816,15 +1855,18 @@ function syncShufBtn(){ const b=$('#cfShuffle'); if(!b) return; const on=carouse
 function heroStart(L){ const read=L.filter(c=>c.lastRead).sort((a,b)=>b.lastRead-a.lastRead), c=read.find(inProg)||read[0]; return c?L.indexOf(c):0; }
 const cfItemsHTML=L=>L.map((c,i)=>`<div class="cf-item" data-i="${i}" data-id="${c.id}" style="display:none"><img alt="${esc(c.title)}" decoding="async" draggable="false"><div class="dim"></div></div>`).join('');
 // series page carousel: strictly by issue number (ascending), then title
-const seriesHeroList=s=>comics.filter(c=>(c.series||'')===s).sort(byIssue);
+const seriesHeroList=s=>seriesIssues(s);
 function renderSeriesHero(){ const sh=$('#seriesHero'); if(!sh) return;
   const qq=ui.queue&&queues.find(x=>x.id===ui.queue);
-  if(qq||ui.series===''){ const t=qq?qq.name:'Misc', sub=qq?`Reading list · ${queueStat(qq).x} of ${queueStat(qq).y} read`:`${libList().length} issues without a series`; SCF.stop(); SCF.el=null; SCF.items=[]; sh.dataset.sig='h:'+t+sub; sh.innerHTML=`<div class="scoph"><h2>${esc(t)}</h2><small>${esc(sub)}</small></div>`; return; }
+  if(qq||ui.series===''){ const t=qq?qq.name:'Misc', sub=qq?`Reading list · ${queueStat(qq).x} of ${queueStat(qq).y} read`:`${libList().length} issues without a series`; SCF.stop(); SCF.el=null; SCF.items=[]; sh.dataset.sig='h:'+t+sub;
+    const edit=qq?`<button type="button" class="pillbtn" id="qEditBtn" data-act="qedit" data-q="${qq.id}" aria-label="Edit reading list">Edit List</button>`:'';
+    sh.innerHTML=`<div class="serbar"><h2>${esc(t)}</h2>${edit}</div><div class="scoph" style="padding-top:0"><small>${esc(sub)}</small></div>`; return; }
   if(!ui.series||!comics.length){ if(sh.dataset.sig){ sh.dataset.sig=''; sh.innerHTML=''; SCF.stop(); SCF.el=null; SCF.items=[]; } return; }
   const L=seriesHeroList(ui.series), sig=ui.series+'|'+L.map(c=>c.id+'.'+(c.coverV||'')).join(',');
   if(sh.dataset.sig===sig) return; sh.dataset.sig=sig; SCF.stop();
   if(!L.length){ sh.innerHTML=''; SCF.el=null; SCF.items=[]; return; }
-  sh.innerHTML=`<div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>`; SCF.mount($('#scf'),L); }
+  sh.innerHTML=`<div class="serbar"><h2>${esc(ui.series)}</h2><button type="button" class="pillbtn" id="ordBtn" data-act="editord" aria-label="Edit issue order">Edit Order</button></div>
+    <div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>`; SCF.mount($('#scf'),L); }
 // v44: category rows (series + reading lists) under Continue Reading are behind this Settings toggle, off by default. Turn it on to bring them back.
 const homeRows=()=>!!store.get('homeRows',false);
 function renderHome(){
@@ -1835,7 +1877,7 @@ function renderHome(){
   let rows=''; const hid=new Set(rowPrefs().hidden);
   if(homeRows()) rowKeys().filter(k=>!hid.has(k)).forEach(k=>{ if(k==='added') rows+=rowHTML('Recently Added',comics.slice().sort((a,b)=>b.added-a.added),'added');
     else if(k.startsWith('q:')){ const q=queues.find(x=>'q:'+x.id===k); if(q) rows+=queueRowHTML(q); }
-    else { const s=k.slice(2); if(groups.has(s)) rows+=rowHTML(s,groups.get(s).sort(byIssue),'series',s); } });
+    else { const s=k.slice(2); if(groups.has(s)) rows+=rowHTML(s,seriesIssues(s),'series',s); } });
   // Home rows: Recently Added + one per series only (Unread/Finished live as Library filter chips)
   el.classList.toggle('norows',!homeRows()); el.innerHTML=`<div class="hero"><div class="cf" id="cf" aria-label="Recently read">${cfItemsHTML(cf)}</div></div><div class="rows">${volShelfHTML(groups)}${contRowHTML()}${rows}</div>`; sampleSpines(); fitSpines(); document.fonts&&document.fonts.ready.then(fitSpines);
   CF.mount($('#cf'),cf); const st=heroStart(cf); if(st){ CF.pos=st; CF.size(); }
@@ -1888,16 +1930,17 @@ const spineKey=c=>c.cover?(c.coverV||0)+':'+(c.cover.byteLength||c.cover.size||0
 function spineVars(f){ const done=f.spineV===SPINE_V&&f.spineAcc&&f.spineK===spineKey(f); const body=done?f.spineB:'#0b0b0d', acc=done?f.spineAcc:'#8a8a90';
   return {body,acc,ink:titleInk(acc,body)}; }
 function volShelfHTML(groups){ if(!comics.length) return '';
-  const vols=[...groups].map(([name,list])=>({name,list:list.slice().sort(byIssue)})).sort((a,b)=>byTitle({title:a.name},{title:b.name}));
+  const vols=[...groups].map(([name,list])=>({name,list:seriesIssues(name)})).sort((a,b)=>byTitle({title:a.name},{title:b.name}));
   const books=vols.map(({name,list})=>{ const f=list[0], {vol,yr}=volInfo(name,list), hv=hashN(name+'h')%4, V=spineVars(f), sw=spineW(list.length);
     const disp=spineName(name), st=spineStyle(disp+' '+name), F=SPINE_FONTS[st], tfs=Math.round(clamp((sw-12)*.62,16,36));   // v35: title only — fills most of the spine width
     return `<button class="spine" data-act="spine" data-series="${esc(name)}" data-cid="${f.id}" data-font="${st}" style="--sw:${sw}px;--sb:${V.body};--sa:${V.acc};--si:${V.ink};--sh:${hv}px;--tfs:${tfs}px;--ff:'${F.f}';--fs:${F.s};--ls:${F.ls};--sk:${F.sk||0}deg;--fw:${F.w||400};--tt:${F.up?'uppercase':'none'}" aria-label="${esc(disp)}${vol?', volume '+vol:''}${yr?', '+yr:''}, ${list.length} issue${list.length===1?'':'s'}">
       <span class="sp-rule" aria-hidden="true"></span><span class="sp-t">${esc(disp)}</span><span class="sp-rule sp-rb" aria-hidden="true"></span></button>`; }).join('');
   // v44: every reading list and the issues without a series ("Misc") get a spine too, so all of them are reachable from the shelf
-  const extra=(label,attr,list,key)=>{ const f=list[0], V=spineVars(f), hv=hashN(key+'h')%4, sw=spineW(list.length), st=spineStyle(label+' '+key), F=SPINE_FONTS[st], tfs=Math.round(clamp((sw-12)*.62,16,36));
-    return `<button class="spine sp-x" data-act="spine" ${attr} data-cid="${f.id}" data-font="${st}" style="--sw:${sw}px;--sb:${V.body};--sa:${V.acc};--si:${V.ink};--sh:${hv}px;--tfs:${tfs}px;--ff:'${F.f}';--fs:${F.s};--ls:${F.ls};--sk:${F.sk||0}deg;--fw:${F.w||400};--tt:${F.up?'uppercase':'none'}" aria-label="${esc(label)}, ${list.length} issue${list.length===1?'':'s'}">
-      <span class="sp-rule" aria-hidden="true"></span><span class="sp-t">${esc(label)}</span><span class="sp-rule sp-rb" aria-hidden="true"></span></button>`; };
-  const ql=queues.slice().sort((a,b)=>a.created-b.created).filter(q=>queueComics(q).length).map(q=>extra(q.name,`data-q="${q.id}" data-kind="queue"`,queueComics(q),'q'+q.id)).join('');
+  const extra=(label,attr,list,key,kind)=>{ const f=list[0], V=spineVars(f), hv=hashN(key+'h')%4, sw=spineW(list.length), st=spineStyle(label+' '+key), F=SPINE_FONTS[st], tfs=Math.round(clamp((sw-12)*.62,16,36));
+    const art=kind==='queue'&&f&&cover(f), qcls=kind==='queue'?' sp-q':' sp-x';
+    return `<button class="spine${qcls}${art?' has-art':''}" data-act="spine" ${attr} data-cid="${f.id}" data-font="${st}" style="--sw:${sw}px;--sb:${V.body};--sa:${V.acc};--si:${V.ink};--sh:${hv}px;--tfs:${tfs}px;--ff:'${F.f}';--fs:${F.s};--ls:${F.ls};--sk:${F.sk||0}deg;--fw:${F.w||400};--tt:${F.up?'uppercase':'none'}" aria-label="${esc(label)}, ${list.length} issue${list.length===1?'':'s'}">
+      ${art?`<span class="sp-art" aria-hidden="true"><img alt="" src="${esc(art)}"></span>`:''}<span class="sp-rule" aria-hidden="true"></span><span class="sp-t">${esc(label)}</span><span class="sp-rule sp-rb" aria-hidden="true"></span></button>`; };
+  const ql=queues.slice().sort((a,b)=>a.created-b.created).filter(q=>queueComics(q).length).map(q=>extra(q.name,`data-q="${q.id}" data-kind="queue"`,queueComics(q),'q'+q.id,'queue')).join('');
   const misc=comics.filter(c=>!(c.series||'').trim()); const mx=misc.length?extra('Misc','data-series="" data-misc="1"',misc.sort(byTitle),'misc'):'';
   return `<section class="volshelf" aria-label="Shelf of volumes"><div class="spine sp-tools" id="toolSpine" role="toolbar" aria-label="Home tools" style="--sb:#141416;--sa:#d0d2d8;--sh:0px;--sw:52px"><span class="sp-rule" aria-hidden="true"></span><span class="sp-rule sp-rb" aria-hidden="true"></span></div><div class="vs-s">${books}${ql}${mx}</div></section>`; }
 // long titles shrink to fit the spine (down to 11px) before ellipsis
@@ -2015,7 +2058,8 @@ const FILTERS=[['all','All'],['unread','Unread'],['progress','In Progress'],['fi
 const SORTS={recent:'Recent',title:'Title',added:'Date Added',series:'Series'};
 function libList(){ const q=ui.q.trim().toLowerCase(); if(ui.queue) return queueComics(queues.find(x=>x.id===ui.queue)); let L=comics.filter(c=>(ui.series==null||(c.series||'')===ui.series)&&(!q||c.title.toLowerCase().includes(q)||(c.series||'').toLowerCase().includes(q)));
   if(ui.filter==='unread') L=L.filter(isUnread); else if(ui.filter==='progress') L=L.filter(inProg); else if(ui.filter==='finished') L=L.filter(isDone);
-  if(ui.sort==='title') L.sort(ui.series!=null?byIssue:byTitle); else if(ui.sort==='added') L.sort((a,b)=>b.added-a.added);
+  if(ui.sort==='title'){ if(ui.series){ const ix=new Map(seriesIssues(ui.series).map((c,i)=>[c.id,i])); L.sort((a,b)=>(ix.get(a.id)??9999)-(ix.get(b.id)??9999)); }
+    else L.sort(byTitle); } else if(ui.sort==='added') L.sort((a,b)=>b.added-a.added);
   else if(ui.sort==='series') L.sort((a,b)=>(!a.series)-(!b.series)||(a.series||'').localeCompare(b.series||'',undefined,{numeric:true})||byIssue(a,b));
   else L.sort((a,b)=>(b.lastRead||0)-(a.lastRead||0)||b.added-a.added);
   return L; }
@@ -2074,7 +2118,7 @@ shelfEl.addEventListener('click',e=>{ if(lpFired){ lpFired=false; e.preventDefau
   if(k==='spine'){ pullSpine(a); return; }
   if(k==='open') openReader(a.dataset.id,a.dataset.q?{queue:a.dataset.q}:{queue:null}); else if(k==='qedit') editQueue(a.dataset.q); else if(k==='qmenu') queueMenu(a,a.dataset.q); else if(k==='see') seeAll(a.dataset.kind,a.dataset.series);
   else if(k==='filter'){ ui.filter=a.dataset.f; renderLibrary(); $('#libScroll').scrollTop=0; } else if(k==='unscope') unscope();
-  else if(k==='smenu') seriesMenu(a,a.dataset.kind==='series'?a.dataset.series:''); else if(k==='srename') renameSeries(a.dataset.series); else if(k==='smerge') mergeSeries([a.dataset.series]);
+  else if(k==='smenu') seriesMenu(a,a.dataset.kind==='series'?a.dataset.series:''); else if(k==='editord') editSeriesOrder(ui.series); else if(k==='srename') renameSeries(a.dataset.series); else if(k==='smerge') mergeSeries([a.dataset.series]);
   else if(k==='add') importMenu(a); else if(k==='import') $('#fileIn').click(); else if(k==='drive') Drive.start(); },true);
 $('#fileIn').addEventListener('change',e=>{ const fs=[...e.target.files]; e.target.value=''; if(fs.length) importFiles(fs); });
 $('#settingsBtn').onclick=()=>openSettings();
@@ -2143,11 +2187,30 @@ async function editComic(id){ const c=comics.find(x=>x.id===id); if(!c) return;
 /* ---------- series: rename (renaming onto an existing name merges) and multi-merge ---------- */
 const seriesCounts=()=>{ const m=new Map(); comics.forEach(c=>{ const s=(c.series||'').trim(); if(s) m.set(s,(m.get(s)||0)+1); }); return [...m].sort((a,b)=>a[0].localeCompare(b[0],undefined,{numeric:true})); };
 const canonSeries=n=>{ n=n.trim().replace(/\s+/g,' '); const hit=seriesCounts().find(([s])=>s.toLowerCase()===n.toLowerCase()); return hit?hit[0]:n; };
-async function applySeries(from,to){ const F=new Set(from); let n=0; carryRow(from.filter(f=>f!==to),to);
+async function applySeries(from,to){ const F=new Set(from); let n=0; carryRow(from.filter(f=>f!==to),to); carrySeriesOrd(from.filter(f=>f!==to),to);
   for(const c of comics){ const s=(c.series||'').trim(); if(F.has(s)&&s!==to){ setSeriesManual(c,to); await dbPut(c); n++; } }
   if(ui.series!=null&&F.has(ui.series)) ui.series=to; renderShelf(); return n; }
 function seriesMenu(anchor,s){ const arr={label:'Arrange Categories…',icon:IC.arrange,id:'smArrange',run:()=>arrangeRows()};
   openMenu(anchor,s?[{label:'Rename Series…',icon:IC.edit,id:'smRename',run:()=>renameSeries(s)},{label:'Merge Series…',icon:IC.merge,id:'smMerge',run:()=>mergeSeries([s])},arr]:[arr]); }
+// v97: Edit Order sheet — visible button, drag handles / arrows, reset to automatic; no long-press
+async function editSeriesOrder(s){ if(!s) return; document.querySelector('.mwrap')?.remove();
+  const auto=seriesAuto(s);
+  const li=c=>`<li class="arr qi" data-id="${c.id}"><span class="ah" aria-hidden="true">${IC.grip}</span><img src="${cover(c)}" alt="" loading="lazy" decoding="async"><span class="at"><b>${esc(c.title)}</b></span>
+    <button type="button" class="ab" data-mv="-1" aria-label="Move ${esc(c.title)} up">${IC.up}</button><button type="button" class="ab" data-mv="1" aria-label="Move ${esc(c.title)} down">${IC.down}</button></li>`;
+  const {r,vals}=await modal(`<div class="mh"><h3>Edit Order</h3><p class="dlsub" id="eoSub">Drag the handle or use the arrows to put annuals and specials where they belong.</p></div>
+    <ul class="dllist arrl" id="eoList">${seriesIssues(s).map(li).join('')}</ul>
+    <div class="mf"><button type="button" class="btn ghost" id="eoReset">Reset to automatic</button><span class="sp"></span><button type="button" class="btn ghost" data-r="cancel">Cancel</button><button type="button" class="btn" data-r="save" id="eoDone">Done</button></div>`,
+  w=>{ const L=w.querySelector('#eoList');
+    const sync=()=>{ const it=[...L.children]; it.forEach((x,i)=>{ x.querySelector('[data-mv="-1"]').disabled=i===0; x.querySelector('[data-mv="1"]').disabled=i===it.length-1; }); };
+    L.addEventListener('click',e=>{ const b=e.target.closest('[data-mv]'); if(!b) return; const x=b.closest('li'), d=+b.dataset.mv;
+      if(d<0&&x.previousElementSibling) L.insertBefore(x,x.previousElementSibling); else if(d>0&&x.nextElementSibling) L.insertBefore(x.nextElementSibling,x); sync(); b.focus(); });
+    w.querySelector('#eoReset').onclick=()=>{ const by=new Map([...L.children].map(x=>[x.dataset.id,x])); auto.forEach(c=>{ const x=by.get(c.id); if(x) L.appendChild(x); }); sync(); toast('Automatic order'); };
+    dragSort(L,sync); sync();
+    w._vals=()=>({ids:[...L.children].map(x=>x.dataset.id)}); },'drv ckm arrm ordm');
+  if(r!=='save') return;
+  const next=vals.ids.map(id=>comics.find(c=>c.id===id)).filter(Boolean);
+  if(ordersEqual(next,auto)) setSeriesOrd(s,null); else setSeriesOrd(s,vals.ids);
+  renderShelf(); toast(ordersEqual(next,auto)?'Issue order is automatic':'Issue order saved'); }
 // drag to reorder a list: pointer capture on the .ah handle; the row follows the finger and swaps with neighbours past their midpoint
 function dragSort(L,done){ let d=null;
   L.addEventListener('pointerdown',e=>{ const h=e.target.closest('.ah'); if(!h||e.button>0) return; e.preventDefault(); const x=h.closest('li');
@@ -4303,10 +4366,10 @@ $('#pgrid').addEventListener('click',e=>{ const b=e.target.closest('button[data-
 const activeQueue=()=>R.queue?queues.find(q=>q.id===R.queue)||null:null;
 function nextIssue(c){ const q=activeQueue();
   if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(const id of q.items.slice(k+1)){ const n=comics.find(x=>x.id===id); if(n) return n; } return null; }   // reading list order wins
-  const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>=0&&k<L.length-1?L[k+1]:null; }
+  const s=(c&&c.series||'').trim(); if(!s) return null; const L=seriesIssues(s); const k=L.findIndex(x=>x.id===c.id); return k>=0&&k<L.length-1?L[k+1]:null; }
 function prevIssue(c){ const q=activeQueue();
   if(q&&c&&q.items.includes(c.id)){ const k=q.items.indexOf(c.id); for(let i=k-1;i>=0;i--){ const n=comics.find(x=>x.id===q.items[i]); if(n) return n; } return null; }
-  const s=(c&&c.series||'').trim(); if(!s) return null; const L=comics.filter(x=>(x.series||'').trim()===s).sort(byIssue); const k=L.findIndex(x=>x.id===c.id); return k>0?L[k-1]:null; }
+  const s=(c&&c.series||'').trim(); if(!s) return null; const L=seriesIssues(s); const k=L.findIndex(x=>x.id===c.id); return k>0?L[k-1]:null; }
 const nextImgs=new Map();
 async function nextCover(n,mw,mh){ const key=`${n.id}|${mw}|${mh}`; if(nextImgs.has(key)) return nextImgs.get(key);
   const doc=await openPdf(new IDBSource(n.id,n.size)); try{ const page=await doc.getPage(1), vp=page.getViewport({scale:1}), cr=n.coverCrop||{x:0,y:0,w:1,h:1};
@@ -4794,7 +4857,7 @@ const Anim=(()=>{
 })();
 const rAnim=$('#rAnim'); if(rAnim) rAnim.onclick=e=>{ e.stopPropagation(); Anim.start(); };
 /* ================= boot ================= */
-window.__cr={bag:Bag,fit:Fit,pageTop:PageTop,inks:Inks,art:{url:artSearchUrl,query:artQuery,open:openOriginalArt},startFlip,useCurl,cancelFlipNow,wake:Wake,bin:{BIN,open:openBin,close:closeBin,to:binTo,dig:binDig},night:{NIGHT,set:setNight,on:nightOn,start:startAuto},rain:Rain,srcRes:pageSourceRes,black:{scan:scanBlack,stats:pageBlackStats,blackStats,async statsOfUrl(u){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1); out.push(await pageBlackStats(pg)); pg.cleanup(); } } finally{ await doc.destroy(); } return out; }},drive:Drive,issueNo,isRangeName,rack:{RK,open:openRack,close:closeRack,items:rackItems,center:rackCenter},online:{onlineDate,volHints,lookupAll,eligible:lkEligible,lookupDate},vols:{lift:liftAccent,bodyOf,titleInk,sample:spineSample,ink:spineInk,inks:spineInks,style:spineStyle,name:spineName,FONTS:SPINE_FONTS,contrast,hexRGB,width:spineW,info:volInfo,dominant:dominantColor},qs:{create:newQueue,seeAll},sale:{of:onSale,key:saleKey,open:openSale},credits:{sheet:actionSheet,hero:heroList,heroStart,of:creditsOf,issues:creatorIssues,open:openCreator,close:closeCreator,norm:crNorm,CRP,data:CREDITS,all:allCreators,openList:openCreators,closeList:closeCreators,meta:pdfCredits,about:{open:openAbout,close:closeAbout,of:notesOf,lookup:lookupNotes,AB,data:()=>NOTES}},dates:{of:dateOf,embed:EMBED_DATES,emb:embDate,weekDate,render:()=>renderShelf(),fromName:dateFromName,lookup:lookupDate,pdfDate,comicInfo:comicInfoDate,TL,open:openTimeline,close:closeTimeline,set:setDate,ov:()=>dateOv,backfill:backfillDates},series:{move:applySeries,rename:renameSeries,merge:mergeSeries,counts:seriesCounts,override:withSeriesOverride,ov:seriesOv,SEL},rows:{keys:rowKeys,prefs:rowPrefs,arrange:arrangeRows},cov:{makeCover,openPdf,IDBSource},R,Z,get flip(){return flip},get animating(){return animating},cache:()=>({n:cache.size,px:cachePx,budget:CACHE_BUDGET}),canvasMem,memTrim,fitStats:()=>({on:Fit.on,cur:Fit.cur,vy:Fit.vy,dir:Fit.dir,cache:cache.size,cachePx,pinned:pinned.size,live:canvasMem(),win:Fit._win?{lo:Fit._win.lo,hi:Fit._win.hi,vis:Fit._win.vis.length,keep:Fit._win.keep.size,ahead:Fit._win.ahead,behind:Fit._win.behind}:null,domCanv:document.querySelectorAll('#stage canvas').length,chain:(Fit.chain||[]).map(x=>({id:x.comic&&x.comic.id,title:x.comic&&x.comic.title,n:x.n})),comic:R.comic&&{id:R.comic.id,title:R.comic.title,page:R.comic.page,progress:R.comic.progress}}),carousel:{order:carouselOrder,set:setCarouselOrder,list:heroList,chrono:chronoHero,shuffled:()=>carouselOrder()==='shuffle'},panels:{P,detect:detectPanels,thirds:panelThirds,enter:enterPanels,exit:exitPanels,step:stepPanel,units:unitsOfView,list:panelList,async detectUrl(u,rtl=false){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), wide=vp.width>vp.height*1.15; const cv=await renderToCanvas(pg,wide?760:380,560,1,wide?420000:220000); pg.cleanup(); out.push(wide?{L:panelsOfCanvas(cv,'L',rtl),R:panelsOfCanvas(cv,'R',rtl)}:panelsOfCanvas(cv,'',rtl)); freeCanvas(cv); } } finally{ await doc.destroy(); } return out; }},CF,SCF,go,jumpTo,jumpToView,toggleUI,scheduleHi,get comics(){return comics},get queues(){return queues},kickBlack};
+window.__cr={bag:Bag,fit:Fit,pageTop:PageTop,inks:Inks,art:{url:artSearchUrl,query:artQuery,open:openOriginalArt},startFlip,useCurl,cancelFlipNow,wake:Wake,bin:{BIN,open:openBin,close:closeBin,to:binTo,dig:binDig},night:{NIGHT,set:setNight,on:nightOn,start:startAuto},rain:Rain,srcRes:pageSourceRes,black:{scan:scanBlack,stats:pageBlackStats,blackStats,async statsOfUrl(u){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1); out.push(await pageBlackStats(pg)); pg.cleanup(); } } finally{ await doc.destroy(); } return out; }},drive:Drive,issueNo,isRangeName,rack:{RK,open:openRack,close:closeRack,items:rackItems,center:rackCenter},online:{onlineDate,volHints,lookupAll,eligible:lkEligible,lookupDate},vols:{lift:liftAccent,bodyOf,titleInk,sample:spineSample,ink:spineInk,inks:spineInks,style:spineStyle,name:spineName,FONTS:SPINE_FONTS,contrast,hexRGB,width:spineW,info:volInfo,dominant:dominantColor},qs:{create:newQueue,seeAll},sale:{of:onSale,key:saleKey,open:openSale},credits:{sheet:actionSheet,hero:heroList,heroStart,of:creditsOf,issues:creatorIssues,open:openCreator,close:closeCreator,norm:crNorm,CRP,data:CREDITS,all:allCreators,openList:openCreators,closeList:closeCreators,meta:pdfCredits,about:{open:openAbout,close:closeAbout,of:notesOf,lookup:lookupNotes,AB,data:()=>NOTES}},dates:{of:dateOf,embed:EMBED_DATES,emb:embDate,weekDate,render:()=>renderShelf(),fromName:dateFromName,lookup:lookupDate,pdfDate,comicInfo:comicInfoDate,TL,open:openTimeline,close:closeTimeline,set:setDate,ov:()=>dateOv,backfill:backfillDates},series:{move:applySeries,rename:renameSeries,merge:mergeSeries,counts:seriesCounts,override:withSeriesOverride,ov:seriesOv,SEL},rows:{keys:rowKeys,prefs:rowPrefs,arrange:arrangeRows},order:{of:seriesIssues,auto:seriesAuto,edit:editSeriesOrder,map:seriesOrdMap},nextIssue,prevIssue,cov:{makeCover,openPdf,IDBSource},R,Z,get flip(){return flip},get animating(){return animating},cache:()=>({n:cache.size,px:cachePx,budget:CACHE_BUDGET}),canvasMem,memTrim,fitStats:()=>({on:Fit.on,cur:Fit.cur,vy:Fit.vy,dir:Fit.dir,cache:cache.size,cachePx,pinned:pinned.size,live:canvasMem(),win:Fit._win?{lo:Fit._win.lo,hi:Fit._win.hi,vis:Fit._win.vis.length,keep:Fit._win.keep.size,ahead:Fit._win.ahead,behind:Fit._win.behind}:null,domCanv:document.querySelectorAll('#stage canvas').length,chain:(Fit.chain||[]).map(x=>({id:x.comic&&x.comic.id,title:x.comic&&x.comic.title,n:x.n})),comic:R.comic&&{id:R.comic.id,title:R.comic.title,page:R.comic.page,progress:R.comic.progress}}),carousel:{order:carouselOrder,set:setCarouselOrder,list:heroList,chrono:chronoHero,shuffled:()=>carouselOrder()==='shuffle'},panels:{P,detect:detectPanels,thirds:panelThirds,enter:enterPanels,exit:exitPanels,step:stepPanel,units:unitsOfView,list:panelList,async detectUrl(u,rtl=false){ const b=await (await fetch(u)).blob(); const doc=await openPdf(new FileSource(b)); const out=[]; try{ for(let i=0;i<doc.numPages;i++){ const pg=await doc.getPage(i+1), vp=pg.getViewport({scale:1}), wide=vp.width>vp.height*1.15; const cv=await renderToCanvas(pg,wide?760:380,560,1,wide?420000:220000); pg.cleanup(); out.push(wide?{L:panelsOfCanvas(cv,'L',rtl),R:panelsOfCanvas(cv,'R',rtl)}:panelsOfCanvas(cv,'',rtl)); freeCanvas(cv); } } finally{ await doc.destroy(); } return out; }},CF,SCF,go,jumpTo,jumpToView,toggleUI,scheduleHi,get comics(){return comics},get queues(){return queues},kickBlack};
 // v57 (thumbs stored as ArrayBuffers, not Blobs: Blobs in IndexedDB are unreliable in WebKit)
 // v57: snapshot ~30 small random cover thumbnails (JPEG Blobs in IndexedDB 'cr-splash') for the next launch's panorama.
 // Saved ~1 s after Home is up, and again when the app is hidden/closed (iOS often suspends a Home Screen app well before 5 s).
