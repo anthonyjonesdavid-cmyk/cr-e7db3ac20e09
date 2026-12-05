@@ -11,7 +11,8 @@
   var splashEnd, ended=false;
   window.__crSplashBusy=true;
   window.__crSplashDone=new Promise(function(res){ splashEnd=res; });
-  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on','splash-measure','splash-land'); splashEnd(); }
+  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on','splash-measure','splash-land'); splashEnd();
+    document.removeEventListener('pointerdown',skipSplash,true); document.removeEventListener('touchstart',skipSplash,true); document.removeEventListener('click',skipSplash,true); }
   var W=innerWidth, H=innerHeight, tw=W<700?84:118, thh=Math.round(tw*1.52), gap=Math.round(tw*.12), rows=Math.ceil(H/(thh+gap))+1, cols=Math.ceil(W/(tw+gap))+2, html='';
   for(var r=0;r<rows;r++){ var t='';
     for(var j=0;j<cols*2;j++) t+='<i data-k="'+(j%cols)+'" style="width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px"></i>';
@@ -156,7 +157,14 @@
     });
     setTimeout(function(){ if(window.__crSplashFly) window.__crSplashFly.done=true; }, 780);
     setTimeout(function(){ finishSplash(); if(el.parentNode) el.remove(); }, 950); }
-  el.addEventListener('pointerdown',function(){ window.__crSplashHide(true); });
+  // v98: tap anywhere while the grid is up to skip straight to the fly-out. The old single
+  // pointerdown listener on the splash element did not reliably receive taps on iPad, so the
+  // skip now listens on the document in the capture phase for every input flavour; the
+  // listeners come off again in finishSplash.
+  function skipSplash(){ if(!out) window.__crSplashHide(true); }
+  document.addEventListener('pointerdown',skipSplash,true);
+  document.addEventListener('touchstart',skipSplash,{capture:true,passive:true});
+  document.addEventListener('click',skipSplash,true);
   setTimeout(function(){ window.__crSplashHide(true); },15000);   // never trap the screen
 })();
 </script>

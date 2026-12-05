@@ -934,7 +934,8 @@ html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-e
   var splashEnd, ended=false;
   window.__crSplashBusy=true;
   window.__crSplashDone=new Promise(function(res){ splashEnd=res; });
-  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on','splash-measure','splash-land'); splashEnd(); }
+  function finishSplash(){ if(ended) return; ended=true; window.__crSplashBusy=false; document.documentElement.classList.remove('splash-on','splash-measure','splash-land'); splashEnd();
+    document.removeEventListener('pointerdown',skipSplash,true); document.removeEventListener('touchstart',skipSplash,true); document.removeEventListener('click',skipSplash,true); }
   var W=innerWidth, H=innerHeight, tw=W<700?84:118, thh=Math.round(tw*1.52), gap=Math.round(tw*.12), rows=Math.ceil(H/(thh+gap))+1, cols=Math.ceil(W/(tw+gap))+2, html='';
   for(var r=0;r<rows;r++){ var t='';
     for(var j=0;j<cols*2;j++) t+='<i data-k="'+(j%cols)+'" style="width:'+tw+'px;height:'+thh+'px;margin-right:'+gap+'px"></i>';
@@ -1079,7 +1080,14 @@ html.splash-on.splash-land #shelf{content-visibility:visible;opacity:1;pointer-e
     });
     setTimeout(function(){ if(window.__crSplashFly) window.__crSplashFly.done=true; }, 780);
     setTimeout(function(){ finishSplash(); if(el.parentNode) el.remove(); }, 950); }
-  el.addEventListener('pointerdown',function(){ window.__crSplashHide(true); });
+  // v98: tap anywhere while the grid is up to skip straight to the fly-out. The old single
+  // pointerdown listener on the splash element did not reliably receive taps on iPad, so the
+  // skip now listens on the document in the capture phase for every input flavour; the
+  // listeners come off again in finishSplash.
+  function skipSplash(){ if(!out) window.__crSplashHide(true); }
+  document.addEventListener('pointerdown',skipSplash,true);
+  document.addEventListener('touchstart',skipSplash,{capture:true,passive:true});
+  document.addEventListener('click',skipSplash,true);
   setTimeout(function(){ window.__crSplashHide(true); },15000);   // never trap the screen
 })();
 </script>
@@ -2963,7 +2971,12 @@ function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:a
     d.classList.remove('loading'); delete d.dataset.ph;
     // v85: the plain (or already-baked) page goes on screen immediately; a pending Inks bake never holds a black box
     const ready=Inks.want()&&inksReady(ent,half?w*2:w), src=ready?{canvas:ent.inks}:ent;
-    const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
+    // v98: a bitmap already displayed by another element (the live view, or a sibling face of the
+    // flip being built) must be copied, not adopted — adopting MOVES the one shared canvas into
+    // this element and leaves the other empty: black page after a cancelled turn, blank peel
+    // textures on single-page turns. Same guard swapPage already uses for inks.
+    const bmp=bmpOf(src);
+    const c=half?halfCopy(src,half):(bmp.parentElement&&bmp.parentElement!==d?copyOf(src):adoptCanvas(src)); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
     if(Inks.want()){ c.classList.add(ready?'inks-baked':'inks-approx'); placeCanvas(c,w,h,align); d.prepend(c); if(!ready&&(!Fit.on||Fit.inNear(d))) Inks.ensure(ent,half?w*2:w,{el:d,prio:0}); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); }
     else { placeCanvas(c,w,h,align); d.prepend(c); }
     if(typeof PageTop!=='undefined') PageTop.soon(); };

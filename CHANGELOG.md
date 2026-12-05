@@ -1,5 +1,10 @@
 # Comic Shelf: change log
 
+## cr-v98 — 2026-12-05
+
+- **Cancelled page turns no longer go black.** A page turn builds its under/front/back faces from the same shared page canvases the live view is displaying; filling a face used to *move* a canvas out of the live view (or out of a sibling face), so a cancelled turn restored an empty page (black screen) and single-page peels rastered blank textures. Filling a page now copies a bitmap that is already on display elsewhere and only adopts one that is not — the same guard the inks path already used. Cancelled turns in both directions restore the current page at any release point, and the peel's back face shows the mirrored, paper-dimmed page from the first frame.
+- **Tap the opening grid to skip it.** Tapping anywhere while the launch grid is up now starts the grid fly-out immediately. The skip listens on the document in the capture phase for pointer, touch and click (the old single pointerdown listener on the splash element did not reliably receive taps on iPad); the listeners remove themselves once the splash finishes.
+
 ## cr-v97 — 2026-12-03
 
 - **Edit Order.** A series page has a visible Edit Order button (no long-press). The edit screen lists every issue with a 40×44 drag handle and 40×40 up/down arrows so annuals and specials can be put in the right place. Done saves a per-series custom order; Reset to automatic (inside that screen) clears it. That order drives the series page grid and carousel, Home series rows, Continue Reading’s next-issue, next/previous issue, and the Width end-of-issue Continue card. New issues not in a saved order append in automatic (file-name) order. Renaming or merging a series carries a saved order along.

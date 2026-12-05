@@ -205,7 +205,12 @@ function fillPage(d,i,w,h,align,prio,half){ Object.assign(d.dataset,{p:i,w,h,a:a
     d.classList.remove('loading'); delete d.dataset.ph;
     // v85: the plain (or already-baked) page goes on screen immediately; a pending Inks bake never holds a black box
     const ready=Inks.want()&&inksReady(ent,half?w*2:w), src=ready?{canvas:ent.inks}:ent;
-    const c=half?halfCopy(src,half):adoptCanvas(src); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
+    // v98: a bitmap already displayed by another element (the live view, or a sibling face of the
+    // flip being built) must be copied, not adopted — adopting MOVES the one shared canvas into
+    // this element and leaves the other empty: black page after a cancelled turn, blank peel
+    // textures on single-page turns. Same guard swapPage already uses for inks.
+    const bmp=bmpOf(src);
+    const c=half?halfCopy(src,half):(bmp.parentElement&&bmp.parentElement!==d?copyOf(src):adoptCanvas(src)); const olds=[...d.querySelectorAll('canvas,.phn,img.pg-ph')]; olds.forEach(x=>x.remove()); olds.forEach(x=>{ if(x.tagName==='CANVAS'&&x!==c) releaseCanvas(x); });
     if(Inks.want()){ c.classList.add(ready?'inks-baked':'inks-approx'); placeCanvas(c,w,h,align); d.prepend(c); if(!ready&&(!Fit.on||Fit.inNear(d))) Inks.ensure(ent,half?w*2:w,{el:d,prio:0}); if(!isTurning()) requestAnimationFrame(()=>Inks.prepareAnchors()); }
     else { placeCanvas(c,w,h,align); d.prepend(c); }
     if(typeof PageTop!=='undefined') PageTop.soon(); };
