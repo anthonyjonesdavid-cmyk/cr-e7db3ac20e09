@@ -1,5 +1,9 @@
 # Comic Shelf: change log
 
+## cr-v99 — 2026-12-05
+
+- **The Full Page pill no longer sits on the art in panel view.** The pill is the panel-view exit control (with the panel counter), and it used to stay pinned at the bottom of the screen for the whole read. It is reader chrome now: it hides with the top and bottom bars while you read and comes back, above the bottom bar, when a centre tap summons the interface. Double-tap still leaves panel view without it, and nothing changes outside panel view.
+
 ## cr-v98 — 2026-12-05
 
 - **Cancelled page turns no longer go black.** A page turn builds its under/front/back faces from the same shared page canvases the live view is displaying; filling a face used to *move* a canvas out of the live view (or out of a sibling face), so a cancelled turn restored an empty page (black screen) and single-page peels rastered blank textures. Filling a page now copies a bitmap that is already on display elsewhere and only adopts one that is not — the same guard the inks path already used. Cancelled turns in both directions restore the current page at any release point, and the peel's back face shows the mirrored, paper-dimmed page from the first frame.
