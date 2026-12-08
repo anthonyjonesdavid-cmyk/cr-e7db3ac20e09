@@ -69,5 +69,6 @@ python3 test/e2e_v94.py webkit               # v94: no RTL toggle; always LTR; W
 python3 test/e2e_v95.py webkit               # v95: Width skips a blank leading page (black TM & © sheet) and starts on the cover; real first pages are kept
 python3 test/e2e_v96.py webkit               # v96: Width left-edge swipe returns Home; mid-screen drag and vertical scroll do not exit
 python3 test/e2e_v97.py webkit               # v97: custom series issue order persists and drives next-issue; Reset restores auto; reading-list spines open the list and vanish when it is deleted
+python3 test/e2e_v100.py webkit              # v100: Resume on series pages opens the last in-progress issue at its saved page; a finished issue -> next in (custom) order; Start #1; hidden when fully read
 ```
 See CHANGELOG.md for the history.

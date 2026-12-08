@@ -640,6 +640,11 @@ svg.i{width:22px;height:22px;stroke:currentColor;fill:none;stroke-width:2;stroke
 .spine.sp-q .sp-rule,.spine.sp-q .sp-t{z-index:2}
 .spine.sp-q .sp-t{position:relative}
 @media (max-width:600px){.serbar h2{font-size:17px}.serbar #ordBtn{padding:0 12px;font-size:14px}}
+/* v100: Resume button on series / reading-list pages, same size as Edit Order */
+.serbar .resbtn{gap:6px;padding:0 16px}
+.serbar .resbtn:empty{display:none}
+@media (max-width:600px){.serbar{gap:8px}.serbar .resbtn{padding:0 12px;font-size:14px}}
+
 
 
 /* v45 also on sale (grid page) */

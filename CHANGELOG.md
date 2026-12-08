@@ -1,5 +1,11 @@
 # Comic Shelf: change log
 
+## cr-v100 — 2026-12-07
+
+- **Resume on series pages.** Every series page has a Resume button in its header, just left of Edit Order, the same size and style (40px+ tall). It opens the issue and page where you left off in that series, in page-turn modes and in Width. If the most recently read issue in the series is still in progress, Resume opens that issue at its saved page (labelled e.g. “Resume #2”). If that issue was finished, Resume opens the next unfinished issue in series order — following a custom Edit Order from v97 — at its start (e.g. “Resume #5”, or “Resume Annual #1”). If nothing in the series has been read yet, the button says “Start #1” and opens the first issue in order. If the series is fully read and there is no next issue, the button is hidden. Reading-list pages get the same button, following the list’s own order. The series carousel is not remounted when only the Resume label changes.
+- Note: v98 and v99 were already released on Dec 5, so this release is cr-v100. The service-worker registration query in `src/body.html` had stayed at `sw.js?v=97`; it is now `sw.js?v=100`.
+- New suite `test/e2e_v100.py`.
+
 ## cr-v99 — 2026-12-05
 
 - **The Full Page pill no longer sits on the art in panel view.** The pill is the panel-view exit control (with the panel counter), and it used to stay pinned at the bottom of the screen for the whole read. It is reader chrome now: it hides with the top and bottom bars while you read and comes back, above the bottom bar, when a centre tap summons the interface. Double-tap still leaves panel view without it, and nothing changes outside panel view.

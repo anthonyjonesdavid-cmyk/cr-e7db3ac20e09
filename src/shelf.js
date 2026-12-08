@@ -50,6 +50,24 @@ function seriesIssues(s){
   for(const c of auto) if(!seen.has(c.id)) out.push(c);
   return out; }
 function ordersEqual(a,b){ return a.length===b.length&&a.every((c,i)=>c.id===b[i].id); }
+// v100: Resume on a series page (and reading-list pages). L = the issues in reading order (custom Edit Order respected).
+//   nothing read yet            -> {c:first, kind:'start'}    ("Start #1")
+//   last-read issue in progress -> {c:last, kind:'resume'}    (opens at its saved page)
+//   last-read issue finished    -> next unfinished issue after it in order, at its start ("Resume #5")
+//   everything from there on finished -> null (button hidden)
+function resumeTargetFor(L){ if(!L||!L.length) return null;
+  const read=L.filter(c=>c.lastRead).sort((a,b)=>b.lastRead-a.lastRead);
+  if(!read.length) return {c:L[0],kind:'start'};
+  const cur=read[0];
+  if(!isDone(cur)) return {c:cur,kind:'resume'};
+  const k=L.indexOf(cur), nx=L.slice(k+1).find(c=>!isDone(c));
+  return nx?{c:nx,kind:'resume',start:true}:null; }
+function resumeTag(c){ const t=String(c&&c.title||''); const m=t.match(/#\s*(\d+(?:\.\d+)?)/); if(!m) return t;
+  return (/annual/i.test(t)?'Annual #':'#')+m[1]; }
+function resumeBtnHTML(tg,qid){ if(!tg) return '';
+  const label=(tg.kind==='start'?'Start ':'Resume ')+resumeTag(tg.c);
+  return `<button type="button" class="pillbtn resbtn" id="resumeBtn" data-act="resume" data-id="${tg.c.id}"${tg.start||tg.kind==='start'?' data-start="1"':''}${qid?` data-q="${qid}"`:''} aria-label="${esc(label)}: ${esc(tg.c.title)}">${esc(label)}</button>`; }
+const resumeSig=tg=>tg?tg.c.id+'.'+tg.kind+(tg.start?'.s':''):'-';
 function carrySeriesOrd(from,to){
   const m=seriesOrdMap(), names=[to,...from.filter(f=>f!==to)];
   const had=names.some(s=>Array.isArray(m[s])&&m[s].length);
@@ -290,14 +308,18 @@ const cfItemsHTML=L=>L.map((c,i)=>`<div class="cf-item" data-i="${i}" data-id="$
 const seriesHeroList=s=>seriesIssues(s);
 function renderSeriesHero(){ const sh=$('#seriesHero'); if(!sh) return;
   const qq=ui.queue&&queues.find(x=>x.id===ui.queue);
-  if(qq||ui.series===''){ const t=qq?qq.name:'Misc', sub=qq?`Reading list · ${queueStat(qq).x} of ${queueStat(qq).y} read`:`${libList().length} issues without a series`; SCF.stop(); SCF.el=null; SCF.items=[]; sh.dataset.sig='h:'+t+sub;
+  if(qq||ui.series===''){ const t=qq?qq.name:'Misc', sub=qq?`Reading list · ${queueStat(qq).x} of ${queueStat(qq).y} read`:`${libList().length} issues without a series`; SCF.stop(); SCF.el=null; SCF.items=[];
+    const rt=qq?resumeTargetFor(queueComics(qq)):null, sig='h:'+t+sub+'|r:'+resumeSig(rt)+'|p:'+(qq?queueComics(qq).map(c=>(c.lastRead||0)+'/'+(c.progress||0)).join(','):'');
+    if(sh.dataset.sig===sig) return; sh.dataset.sig=sig;
     const edit=qq?`<button type="button" class="pillbtn" id="qEditBtn" data-act="qedit" data-q="${qq.id}" aria-label="Edit reading list">Edit List</button>`:'';
-    sh.innerHTML=`<div class="serbar"><h2>${esc(t)}</h2>${edit}</div><div class="scoph" style="padding-top:0"><small>${esc(sub)}</small></div>`; return; }
+    sh.innerHTML=`<div class="serbar"><h2>${esc(t)}</h2>${resumeBtnHTML(rt,qq&&qq.id)}${edit}</div><div class="scoph" style="padding-top:0"><small>${esc(sub)}</small></div>`; return; }
   if(!ui.series||!comics.length){ if(sh.dataset.sig){ sh.dataset.sig=''; sh.innerHTML=''; SCF.stop(); SCF.el=null; SCF.items=[]; } return; }
-  const L=seriesHeroList(ui.series), sig=ui.series+'|'+L.map(c=>c.id+'.'+(c.coverV||'')).join(',');
-  if(sh.dataset.sig===sig) return; sh.dataset.sig=sig; SCF.stop();
+  const L=seriesHeroList(ui.series), rt=resumeTargetFor(L), sig=ui.series+'|'+L.map(c=>c.id+'.'+(c.coverV||'')).join(','), rsig=resumeSig(rt);
+  if(sh.dataset.sig===sig){ if(sh.dataset.rsig!==rsig){ sh.dataset.rsig=rsig; const bar=sh.querySelector('.serbar'), old=bar&&bar.querySelector('#resumeBtn');
+      if(old) old.remove(); const ord=bar&&bar.querySelector('#ordBtn'); if(ord) ord.insertAdjacentHTML('beforebegin',resumeBtnHTML(rt)); } return; }
+  sh.dataset.sig=sig; sh.dataset.rsig=rsig; SCF.stop();
   if(!L.length){ sh.innerHTML=''; SCF.el=null; SCF.items=[]; return; }
-  sh.innerHTML=`<div class="serbar"><h2>${esc(ui.series)}</h2><button type="button" class="pillbtn" id="ordBtn" data-act="editord" aria-label="Edit issue order">Edit Order</button></div>
+  sh.innerHTML=`<div class="serbar"><h2>${esc(ui.series)}</h2>${resumeBtnHTML(rt)}<button type="button" class="pillbtn" id="ordBtn" data-act="editord" aria-label="Edit issue order">Edit Order</button></div>
     <div class="hero shero"><div class="cf" id="scf" aria-label="${esc(ui.series)}">${cfItemsHTML(L)}</div></div>`; SCF.mount($('#scf'),L); }
 // v44: category rows (series + reading lists) under Continue Reading are behind this Settings toggle, off by default. Turn it on to bring them back.
 const homeRows=()=>!!store.get('homeRows',false);
@@ -550,7 +572,7 @@ shelfEl.addEventListener('click',e=>{ if(lpFired){ lpFired=false; e.preventDefau
   if(k==='spine'){ pullSpine(a); return; }
   if(k==='open') openReader(a.dataset.id,a.dataset.q?{queue:a.dataset.q}:{queue:null}); else if(k==='qedit') editQueue(a.dataset.q); else if(k==='qmenu') queueMenu(a,a.dataset.q); else if(k==='see') seeAll(a.dataset.kind,a.dataset.series);
   else if(k==='filter'){ ui.filter=a.dataset.f; renderLibrary(); $('#libScroll').scrollTop=0; } else if(k==='unscope') unscope();
-  else if(k==='smenu') seriesMenu(a,a.dataset.kind==='series'?a.dataset.series:''); else if(k==='editord') editSeriesOrder(ui.series); else if(k==='srename') renameSeries(a.dataset.series); else if(k==='smerge') mergeSeries([a.dataset.series]);
+  else if(k==='smenu') seriesMenu(a,a.dataset.kind==='series'?a.dataset.series:''); else if(k==='resume') openReader(a.dataset.id,{atCover:a.dataset.start==='1',queue:a.dataset.q||null}); else if(k==='editord') editSeriesOrder(ui.series); else if(k==='srename') renameSeries(a.dataset.series); else if(k==='smerge') mergeSeries([a.dataset.series]);
   else if(k==='add') importMenu(a); else if(k==='import') $('#fileIn').click(); else if(k==='drive') Drive.start(); },true);
 $('#fileIn').addEventListener('change',e=>{ const fs=[...e.target.files]; e.target.value=''; if(fs.length) importFiles(fs); });
 $('#settingsBtn').onclick=()=>openSettings();
